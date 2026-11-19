@@ -14,12 +14,14 @@ final class RateLimitFilter extends OncePerRequestFilter {
     private final int login;
     private final int uploads;
     private final int shares;
+    private final int ai;
 
-    RateLimitFilter(int login, int uploads, int shares) {
-        if (login < 1 || uploads < 1 || shares < 1) throw new IllegalArgumentException("Rate limits must be positive.");
+    RateLimitFilter(int login, int uploads, int shares, int ai) {
+        if (login < 1 || uploads < 1 || shares < 1 || ai < 1) throw new IllegalArgumentException("Rate limits must be positive.");
         this.login = login;
         this.uploads = uploads;
         this.shares = shares;
+        this.ai = ai;
         limits = new RequestLimits(Duration.ofMinutes(1), 8192, System::nanoTime);
     }
 
@@ -43,9 +45,12 @@ final class RateLimitFilter extends OncePerRequestFilter {
         String method = request.getMethod();
         if ("POST".equals(method)) {
             if ("/api/v1/auth/login".equals(path)) return limits.retryAfter("login", request.getRemoteAddr(), login);
-            if ("/api/v1/uploads".equals(path)) {
+            boolean aiEndpoint = path.startsWith("/api/v1/ai/");
+            if ("/api/v1/uploads".equals(path) || aiEndpoint) {
                 var user = SecurityContextHolder.getContext().getAuthentication();
-                if (user != null && user.isAuthenticated()) return limits.retryAfter("upload", user.getName(), uploads);
+                if (user != null && user.isAuthenticated()) {
+                    return limits.retryAfter(aiEndpoint ? "ai" : "upload", user.getName(), aiEndpoint ? ai : uploads);
+                }
             }
         }
         if (("GET".equals(method) || "HEAD".equals(method)) && path.startsWith("/api/v1/public/shares/")) {

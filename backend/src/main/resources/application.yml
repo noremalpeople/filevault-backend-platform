@@ -33,6 +33,13 @@ server:
         http-only: true
         same-site: strict
 filevault:
+  ai:
+    enabled: "${FILEVAULT_AI_ENABLED:false}"
+    url: "${FILEVAULT_AI_URL:http://127.0.0.1:8011}"
+    key: "${FILEVAULT_AI_KEY:}"
+    timeout: "${FILEVAULT_AI_TIMEOUT:PT55S}"
+    rate: "${FILEVAULT_AI_RATE:30}"
+    poll-ms: "${FILEVAULT_AI_POLL_MS:1500}"
   metrics-key: "${FILEVAULT_METRICS_KEY:}"
   rate:
     login: "${FILEVAULT_RATE_LOGIN:20}"

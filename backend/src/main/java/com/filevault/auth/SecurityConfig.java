@@ -45,7 +45,8 @@ public class SecurityConfig {
             @Value("${filevault.metrics-key}") String metricsKey,
             @Value("${filevault.rate.login}") int loginLimit,
             @Value("${filevault.rate.uploads}") int uploads,
-            @Value("${filevault.rate.shares}") int shares) throws Exception {
+            @Value("${filevault.rate.shares}") int shares,
+            @Value("${filevault.ai.rate}") int ai) throws Exception {
         byte[] metricsSecret = metricsKey.getBytes(StandardCharsets.UTF_8);
         return http
                 .authorizeHttpRequests(auth -> auth
@@ -63,7 +64,7 @@ public class SecurityConfig {
                                 jakarta.servlet.DispatcherType.ERROR).permitAll()
                         .anyRequest().authenticated())
                 .csrf(Customizer.withDefaults())
-                .addFilterBefore(new RateLimitFilter(loginLimit, uploads, shares), UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(new RateLimitFilter(loginLimit, uploads, shares, ai), UsernamePasswordAuthenticationFilter.class)
                 .requestCache(cache -> cache.disable())
                 .formLogin(login -> login.loginPage("/api/v1/auth/login").loginProcessingUrl("/api/v1/auth/login")
                         .successHandler((request, response, authentication) -> response.setStatus(204))

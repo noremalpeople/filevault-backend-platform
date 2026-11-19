@@ -7,7 +7,7 @@ if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) {
     throw 'Create .env.local from .env.example first.'
 }
 $allowed = @('FILEVAULT_DB_PORT', 'FILEVAULT_DB_USER', 'FILEVAULT_DB_PASSWORD',
-             'FILEVAULT_PORT', 'FILEVAULT_STORAGE_ROOT')
+             'FILEVAULT_PORT', 'FILEVAULT_STORAGE_ROOT', 'FILEVAULT_AI_ENABLED', 'FILEVAULT_AI_KEY', 'FILEVAULT_AI_URL')
 $config = @{}
 foreach ($line in Get-Content -LiteralPath $envFile -Encoding UTF8) {
     if (-not $line.Trim() -or $line.TrimStart().StartsWith('#')) { continue }
