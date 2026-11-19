@@ -1,7 +1,6 @@
 package com.filevault.ai;
 
 import com.filevault.common.ApiException;
-import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -25,6 +24,7 @@ import tools.jackson.databind.json.JsonMapper;
 @ConditionalOnProperty(name = "filevault.ai.enabled", havingValue = "true")
 class DocPilotClient {
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
+            .version(HttpClient.Version.HTTP_1_1)
             .followRedirects(HttpClient.Redirect.NEVER).build();
     private final JsonMapper json;
     private final URI base;
