@@ -5,10 +5,13 @@ param(
     [ValidateRange(1024, 65535)][int]$PythonPort = 8011,
     [switch]$SkipBuild,
     [switch]$Smoke,
-    [switch]$VerifyRestart
+    [switch]$VerifyRestart,
+    [switch]$VerifyJournal
 )
 $ErrorActionPreference = 'Stop'
-if ($Smoke -and $VerifyRestart) { throw 'Choose Smoke or VerifyRestart.' }
+if (@($Smoke,$VerifyRestart,$VerifyJournal).Where({ $_.IsPresent }).Count -gt 1) {
+    throw 'Choose Smoke, VerifyRestart, or VerifyJournal.'
+}
 $root = Split-Path -Parent $PSScriptRoot
 $doc = (Resolve-Path -LiteralPath $DocPilotPath).Path
 $configuration = @{}
@@ -84,6 +87,15 @@ try {
     Set-LocalEnvironment 'DOCPILOT_JAVA_AUTHORITY_URL' "http://127.0.0.1:$javaPort/internal/docpilot/verify"
     Set-LocalEnvironment 'FILEVAULT_WEB_ROOT' ([Uri]::new($dist + [IO.Path]::DirectorySeparatorChar)).AbsoluteUri
     if (!$env:FILEVAULT_STORAGE_ROOT) { Set-LocalEnvironment 'FILEVAULT_STORAGE_ROOT' (Join-Path $root '.local/storage') }
+    if ($VerifyJournal) {
+        Set-LocalEnvironment 'FILEVAULT_AI_TEST_JAVA' $java
+        Set-LocalEnvironment 'FILEVAULT_AI_TEST_URL' "http://127.0.0.1:$javaPort"
+        Set-LocalEnvironment 'FILEVAULT_AI_TEST_DOCPILOT' $doc
+        Set-LocalEnvironment 'FILEVAULT_AI_TEST_PYTHON' $python
+        & node.exe scripts/verify-journal-restart.mjs
+        if ($LASTEXITCODE) { throw 'Durable stream restart verification failed.' }
+        return
+    }
     $pythonProcess = Start-Process -FilePath $python -WorkingDirectory $doc -PassThru -WindowStyle Hidden `
         -ArgumentList "-m uvicorn app.main:app --host 127.0.0.1 --port $PythonPort --no-access-log" `
         -RedirectStandardOutput (Join-Path $log 'docpilot.log') -RedirectStandardError (Join-Path $log 'docpilot-error.log')

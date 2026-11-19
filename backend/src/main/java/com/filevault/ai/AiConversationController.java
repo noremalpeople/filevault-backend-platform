@@ -43,7 +43,7 @@ class AiConversationController {
 
     record Open(@NotNull @Size(max=10) List<@NotNull UUID> fileIds, @Size(max=100) String title) { }
     record Turn(@NotNull UUID threadId, @NotNull UUID requestId, @NotBlank @Size(max=2000) String query,
-                boolean externalConsent, boolean resume) { }
+                boolean externalConsent, boolean resume, UUID runId) { }
     record Verify(long owner, @NotNull @Size(max=30) List<@Valid @NotNull Ref> refs) { }
 
     @PostMapping("/api/v1/ai/conversations")
@@ -112,7 +112,14 @@ class AiConversationController {
         int required = action.equals("compare") ? 2 : action.equals("summarize") ? 1 : 0;
         var request = prepare(owner,turn,action.equals("chat") ? "question" :
                 action.equals("summarize") ? "summary" : "compare",required,refs);
-        return relay("/internal/stream/start",servlet,owner,turn.threadId(),refs,request);
+        UUID runId = turn.runId() == null ? turn.requestId() : turn.runId();
+        if (!turn.resume() && !runId.equals(turn.requestId())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,"RUN_ID_CONFLICT","A new turn must use its request ID.");
+        }
+        var key = key(owner,turn.threadId(),runId);
+        requireSession(servlet);
+        streams.start(key,request);
+        return relay(key,0,servlet,owner,turn.threadId(),refs,request);
     }
 
     @GetMapping("/api/v1/ai/stream/{threadId}/{requestId}")
@@ -125,10 +132,19 @@ class AiConversationController {
         long owner = access.owner(principal.getName());
         var refs = scope(owner,threadId);
         access.verify(owner,refs);
+        requireSession(servlet);
+        var key = key(owner,threadId,requestId);
         var request = payload(owner,threadId,refs);
-        request.put("requestId",requestId);
-        request.put("after",after);
-        return relay("/internal/stream/events",servlet,owner,threadId,refs,request);
+        streams.recover(key,request);
+        return relay(key,after,servlet,owner,threadId,refs,request);
+    }
+
+    @GetMapping("/api/v1/ai/stream/{threadId}/{runId}/status")
+    Map<String,Object> streamStatus(Principal principal,@PathVariable UUID threadId,@PathVariable UUID runId) {
+        long owner = access.owner(principal.getName());
+        access.verify(owner,scope(owner,threadId));
+        var run = streams.status(key(owner,threadId,runId));
+        return Map.of("runId",runId,"requestId",run.requestId(),"status",run.status(),"lastSequence",run.sequence());
     }
 
     @DeleteMapping("/api/v1/ai/stream/{threadId}/{requestId}")
@@ -136,19 +152,27 @@ class AiConversationController {
     void cancel(Principal principal, @PathVariable UUID threadId, @PathVariable UUID requestId) {
         long owner = access.owner(principal.getName());
         var request = payload(owner,threadId,scope(owner,threadId));
-        request.put("requestId",requestId);
-        client.post("/internal/stream/cancel",request);
+        streams.cancel(key(owner,threadId,requestId),request);
     }
 
-    private ResponseEntity<StreamingResponseBody> relay(String route, HttpServletRequest servlet, long owner,
-                                               UUID threadId, List<Ref> refs, Map<String,Object> request) {
+    private static AiStreamJournal.Key key(long owner, UUID thread, UUID run) {
+        return new AiStreamJournal.Key(owner,thread.toString(),run.toString());
+    }
+
+    private static jakarta.servlet.http.HttpSession requireSession(HttpServletRequest servlet) {
         var session = servlet.getSession(false);
-        if (session == null) {
-            throw new ApiException(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Sign in first.");
-        }
-        return streams.relay(route,request,session,result -> {
+        if (session == null) throw new ApiException(HttpStatus.UNAUTHORIZED,"UNAUTHENTICATED","Sign in first.");
+        return session;
+    }
+
+    private ResponseEntity<StreamingResponseBody> relay(AiStreamJournal.Key key, int after, HttpServletRequest servlet, long owner,
+                                               UUID threadId, List<Ref> refs, Map<String,Object> request) {
+        Runnable authorize = () -> {
             scope(owner,threadId);
             access.verify(owner,refs);
+        };
+        return streams.relay(key,after,request,requireSession(servlet),authorize,result -> {
+            authorize.run();
             return access.withSources(owner,refs,result);
         });
     }

@@ -60,6 +60,7 @@ class DocPilotClient {
         var request = HttpRequest.newBuilder(base.resolve(route)).timeout(timeout)
                 .header("X-DocPilot-Key", key).header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(payload)));
+        if (MDC.get("requestId") != null) request.header("X-Request-Id", MDC.get("requestId"));
         try {
             var result = http.send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
             if (result.statusCode() == 200 && result.headers().firstValue("Content-Type")
