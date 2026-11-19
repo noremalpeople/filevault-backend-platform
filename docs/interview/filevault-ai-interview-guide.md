@@ -111,10 +111,10 @@
 ## 13. Agent 如何选择工具？
 
 - **基础知识** 按可信请求意图决定可执行工具。
-- **项目实现** question、summary、compare 等由校验后的任务类型路由。
+- **项目实现** question、summary、compare 等由校验后的任务类型路由。A9 真实运行本地固定工具流程及 MCP。外部模型自主工具规划待验证。
 - **关键位置** [AiConversationController.java](../../backend/src/main/java/com/filevault/ai/AiConversationController.java)，并参阅独立 DocPilot 仓库的 `app/agent.py`。
 - **答法** 固定小集合只读操作，文档文字不能改变路由。
-- **常见追问** 最长会调用几个工具？
+- **常见追问** 工具故障后如何恢复？引用读取失败时图保留待处理请求，使用原 requestId 重试回读。
 - **易错点** 批读与任意递归工具是两种机制。
 
 ## 14. Checkpoint 如何恢复？
@@ -156,19 +156,19 @@
 ## 18. 怎样评估 RAG？
 
 - **基础知识** 分开评价召回、引用和答案。
-- **项目实现** 21 合成题、两种分块，给 19 份答案题标注证据。
-- **关键位置** [AiDocumentsController.java](../../backend/src/main/java/com/filevault/ai/AiDocumentsController.java)，并参阅独立 DocPilot 仓库的 `evaluation/run.py`。
-- **答法** 记录 Recall@K、位置完整性、无答案行为与耗时。
+- **项目实现** 保留旧 21 题。A9 用 26 道开发题选规则，旧题作回归保护线，最终用新主题的 24 道独立留出题验证。
+- **关键位置** [AI 集成](../ai-integration.md)，并参阅独立 DocPilot 仓库的 `evaluation/a9.py` 和 `evaluation/a9-test-results.json`。
+- **答法** 在同一批候选上比较筛查前后。留出集 Recall@5 保持 92.31%，正确拒答从 0/11 到 2/11，误拒从 0/13 到 1/13。
 - **常见追问** 为什么没有回答准确率？
 - **易错点** 使用本地证据模式完成的实验不能替真实模型打分。
 
 ## 19. 如何排查检索不准确？
 
 - **基础知识** 按解析、分块、候选、阈值层排查。
-- **项目实现** 原始评测 JSON 保留命中顺序、位置、相似度与匹配标签。
+- **项目实现** A9 逐题记录候选顺序、位置、局部 E5 信号、词面覆盖和是否匹配标注。检索返回相似分块，问答再筛查这些分块。
 - **关键位置** [AiAccess.java](../../backend/src/main/java/com/filevault/ai/AiAccess.java)，并参阅独立 DocPilot 仓库的 `evaluation/results.json`。
 - **答法** 先核证据是否入库，再做分块、近义词、阈值和重排对照。
-- **常见追问** 什么时候调阈值？
+- **常见追问** 为什么不只提高向量阈值？主题相似度会混淆正确实体、细粒度属性和跨文档干扰。
 - **易错点** 同一数据调参和报告有过拟合风险。
 
 ## 20. 如何降低模型成本？

@@ -85,3 +85,23 @@ Windows 本机 Maven Wrapper `clean verify` 通过 42 项，失败、错误或�
 DocPilot 使用真实 CPU 模型运行 Ruff 和 pytest（21 项）。MCP 既使用专用 HTTP 测试服务测试 stdio 协议，也用合成用户的真实 Java Session 验证完整检索路径。外部 LLM 协议和错误用测试替身，不计为真实供应商验收。详见 [Windows 与 AI 集成](ai-integration.md)。
 
 `scripts/start-filevault-ai.ps1 -SkipBuild -VerifyRestart` 验证无文本 PDF 的永久失败、同版本幂等与显式重建、跨账号拒绝读取会话及 Java 完整进程重启。重新登录后从真实 MySQL 读取已完成任务，证据逐项一致，重启前的待处理任务也能继续完成。独立 Python 重启测试在两个 Uvicorn 进程间复用同一临时数据目录，验证检索和一轮历史恢复。
+
+## A9 最终回归
+
+| 实际命令或验证入口 | 结果 |
+|---|---|
+| 后端 `FILEVAULT_IT=true` 与 Maven Wrapper `clean verify`，复用本机离线缓存 | MySQL 8.4，42 项通过，0 失败、0 错误、0 跳过 |
+| 前端 `npm.cmd test` 与 `npm.cmd run build` | 6 项通过，0 失败、0 跳过，生产构建通过 |
+| DocPilot `.\.venv\Scripts\python.exe -m ruff check .` 与 `-m pytest -q` | Ruff 通过，26 项通过，0 失败、0 跳过 |
+| Windows `scripts/start-filevault-ai.ps1 -SkipBuild -Smoke` | FileVault、MySQL 数据源和 DocPilot 健康状态均为 UP |
+| 第二个 PowerShell 在前端执行 `npm.cmd run test:browser` 与 `node tests/ai-browser.mjs`，连接 8091 本机服务 | 两条真实 Chrome 流程通过，新增空引用拒答与带引用摘要 |
+| `scripts/start-filevault-ai.ps1 -SkipBuild -VerifyRestart` | 四格式索引、MCP 工具发现与真实授权调用、跨用户拒绝、软删除后拒绝、MySQL 持久任务完成与 Java 重启恢复通过 |
+
+Python 全量另真实重启 Uvicorn，验证 Chroma 与 SQLite 恢复，并用测试替身验证工具失败、模型超时、错误引用和重试复核。A9 外部模型配置关闭，真实生成、Token 与成本均待验收。
+
+本次后端在 `backend` 下使用如下 Maven 参数。 `$root` 指 AI 集成仓库根目录，MySQL 配置来自忽略的本机环境。
+
+```powershell
+$env:FILEVAULT_IT = 'true'
+.\mvnw.cmd -o -s "$root/.local/session-settings.xml" "-Dmaven.repo.local=$root/.local/maven-repository" "-DargLine=-Djava.io.tmpdir=$root/.local" clean verify
+```

@@ -40,4 +40,4 @@ sequenceDiagram
 F6 将用户文件统计放入进程内缓存，并在文件变更成功提交后按用户失效。只读巡检由调度器写入 MySQL，线程池根据有界队列执行，领取令牌和租约保护任务结果。F7 引入 MVC 请求 ID、按操作聚合的指标和下载区间，保留原有 Session 与文件权限判断。[运维说明](operations.md) · [技能证据](resume/skills-evidence.md)
 ## 可选 AI 集成
 
-Spring Boot 保持 Session、文件所有权及任务持久化。DocPilot 通过经过认证的本机回环接口读取已授权文档，独立持久化向量和会话状态。参阅 [双服务架构和验收](ai-integration.md)。
+Spring Boot 保持 Session、文件所有权及任务持久化。DocPilot 通过经过认证的本机回环接口读取已授权文档，独立持久化向量和会话状态。A9 将问答证据筛查放在 Chroma 回读之后，证据不足时返回空引用。搜索及 MCP 沿用授权候选检索。参阅 [双服务架构和验收](ai-integration.md)。

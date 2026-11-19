@@ -6,6 +6,7 @@ type Job = { id: string; state: string; attempts: number; error?: string; chunks
 type Document = { fileId: string; name: string; size: number; supported: boolean; job: Job | null }
 type Citation = { chunkId: string; fileId: string; fileName: string; text: string; page: number; lineStart: number; lineEnd: number; score: number | null }
 type Turn = { requestId: string; question: string; answer: string; mode: 'retrieval' | 'model'; kind: string;
+  evidenceStatus?: 'INSUFFICIENT' | 'SCREENED' | 'EXCERPTS';
   evidence: Citation[]; tools: { tool: string; durationMs: number }[] }
 type History = { turns: Turn[]; progress: string; pendingRequestId: string | null }
 type Thread = { id: string; createdAt: string }
@@ -211,7 +212,8 @@ onUnmounted(() => {
         </details>
         <article v-for="turn in history.turns" :key="turn.requestId" class="ai-turn">
           <strong>{{ turn.question }}</strong>
-          <p class="muted">{{ turn.mode === 'model' ? '模型回答' : '本地检索结果' }}</p>
+          <p class="muted">{{ turn.kind === 'question' && turn.evidenceStatus === 'INSUFFICIENT'
+            ? '授权文档证据不足' : turn.mode === 'model' ? '模型回答' : '本地检索结果' }}</p>
           <p class="ai-answer">{{ turn.answer }}</p>
           <h3 v-if="turn.evidence.length">来源引用</h3>
           <ol class="ai-sources">

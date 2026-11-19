@@ -31,3 +31,5 @@ Chrome 使用合成账号和文件验证索引、问答、真实引用、比较�
 本地运行 `scripts/start-filevault-ai.ps1 -SkipBuild -VerifyRestart` 会以合成账户和文件验证四种格式、索引与权限、无文本 PDF 报错及 Java 进程重启后 MySQL 任务和检索证据的恢复。独立 DocPilot 测试还实际重启 Uvicorn，证明 Chroma 和 SQLite 各自恢复。测试账号记录保留在开发库，仍适用原文件软删除机制。
 
 文件所有者可以从界面显式重建已完成的索引，例如更换分块配置后。它复用原任务 ID。Chroma 用当前索引版本选择 collection 和分块 ID。旧配置的历史 collection 需要单独管理。
+
+A9 将本地搜索候选和开放式问答的证据分开。LangGraph 回读实际引用后用局部 E5 与词面信号筛查，证据不足时界面显示拒答且无来源列表。对 24 题独立合成留出集，正确拒答由 0/11 增到 2/11，误拒由 0/13 增到 1/13，Recall@5 保持 92.31%。软删除和跨用户限制沿用现有权限校验。完整数据在独立 DocPilot 仓库的 `docs/evaluation.md` 和 `evaluation/a9-test-results.json`。 [A9 执行结果](tests.md#a9-最终回归)
