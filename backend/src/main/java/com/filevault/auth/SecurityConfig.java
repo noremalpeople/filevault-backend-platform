@@ -10,7 +10,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplicat
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
-import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -46,10 +45,20 @@ public class SecurityConfig {
             @Value("${filevault.rate.login}") int loginLimit,
             @Value("${filevault.rate.uploads}") int uploads,
             @Value("${filevault.rate.shares}") int shares,
-            @Value("${filevault.ai.rate}") int ai) throws Exception {
+            @Value("${filevault.ai.rate}") int ai,
+            @Value("${filevault.ai.key}") String docPilotKey) throws Exception {
         byte[] metricsSecret = metricsKey.getBytes(StandardCharsets.UTF_8);
+        byte[] internal = docPilotKey.getBytes(StandardCharsets.UTF_8);
         return http
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(HttpMethod.POST,"/internal/docpilot/verify")
+                        .access((authentication, context) -> {
+                            var request = context.getRequest();
+                            String supplied = request.getHeader("X-DocPilot-Key");
+                            return new AuthorizationDecision("127.0.0.1".equals(request.getRemoteAddr())
+                                    && internal.length >= 32 && supplied != null
+                                    && MessageDigest.isEqual(internal,supplied.getBytes(StandardCharsets.UTF_8)));
+                        })
                         .requestMatchers("/actuator/metrics", "/actuator/metrics/**")
                         .access((authentication, context) -> {
                             String supplied = context.getRequest().getHeader("X-FileVault-Metrics-Key");
@@ -63,7 +72,7 @@ public class SecurityConfig {
                         .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ASYNC,
                                 jakarta.servlet.DispatcherType.ERROR).permitAll()
                         .anyRequest().authenticated())
-                .csrf(Customizer.withDefaults())
+                .csrf(csrf -> csrf.ignoringRequestMatchers("/internal/docpilot/verify"))
                 .addFilterBefore(new RateLimitFilter(loginLimit, uploads, shares, ai), UsernamePasswordAuthenticationFilter.class)
                 .requestCache(cache -> cache.disable())
                 .formLogin(login -> login.loginPage("/api/v1/auth/login").loginProcessingUrl("/api/v1/auth/login")

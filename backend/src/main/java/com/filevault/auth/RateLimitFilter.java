@@ -28,6 +28,17 @@ final class RateLimitFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
+        String path = request.getServletPath();
+        if ("POST".equals(request.getMethod()) && (path.startsWith("/api/v1/ai/") || path.equals("/internal/docpilot/verify"))
+                && request.getContentType() != null && request.getContentType().startsWith("application/json")) {
+            long bytes = request.getContentLengthLong();
+            if (bytes < 0 || bytes > 64 * 1024) {
+                response.setStatus(bytes < 0 ? 411 : 413);
+                response.setContentType("application/json");
+                response.getWriter().write("{\"code\":\"REQUEST_TOO_LARGE\",\"message\":\"JSON body must be bounded.\"}");
+                return;
+            }
+        }
         long retry = retryAfter(request);
         if (retry == 0) {
             chain.doFilter(request, response);

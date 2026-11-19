@@ -64,7 +64,8 @@ class DocPilotClient {
             var response = exchange.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
             if (response.body().length > 2 * 1024 * 1024) throw unavailable();
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                if (response.statusCode() >= 400 && response.statusCode() < 500 && response.statusCode() != 401) {
+                if ((response.statusCode() >= 400 && response.statusCode() < 500 && response.statusCode() != 401)
+                        || response.statusCode() == 502 || response.statusCode() == 503 || response.statusCode() == 504) {
                     JsonNode bodyJson = json.readTree(response.body());
                     String code = bodyJson.path("code").asText();
                     if (code.matches("[A-Z_]{3,48}")) {
