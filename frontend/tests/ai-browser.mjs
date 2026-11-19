@@ -53,10 +53,16 @@ try {
   await firstRow.getByText('可检索', { exact: true }).waitFor()
   await save('02-indexed')
   await page.getByRole('checkbox', { name: files[0].name }).check()
+  await page.getByLabel('问题或关注点').fill('Quartz gateway TCP port')
+  await page.getByRole('button', { name: '查找原文' }).click()
+  await page.getByRole('region', { name: '原文搜索结果' }).getByText('第 1 页', { exact: false }).waitFor()
   await page.getByLabel('问题或关注点').fill('Which TCP port does the Quartz gateway listen on?')
   await page.getByRole('button', { name: '执行任务' }).click()
   await page.getByText('Quartz gateway listens on TCP port 7319.', { exact: false }).waitFor()
   assert.ok(await page.getByText('第 1 页', { exact: false }).count())
+  const sourceDownload = page.waitForEvent('download')
+  await page.getByRole('link', { name: files[0].name, exact: true }).click()
+  assert.equal((await sourceDownload).suggestedFilename(), files[0].name)
   await page.getByText('执行步骤', { exact: true }).click()
   await page.getByText('search_documents', { exact: false }).waitFor()
   await save('03-question')
@@ -77,6 +83,27 @@ try {
   await page.reload()
   await page.getByText('And what port is it?', { exact: true }).waitFor()
   assert.equal(await page.locator('.ai-turn').count(), 2)
+  const stored = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  await page.route(streamRoute, async route => {
+    try {
+      const response = await route.fetch()
+      assert.ok((await response.text()).includes('event: complete'))
+      stored.resolve()
+    } catch (error) { stored.reject(error) }
+    await release.promise
+    await route.abort().catch(() => {})
+  }, { times: 1 })
+  await page.getByLabel('问题或关注点').fill('Which TCP port does Quartz gateway listen on?')
+  await page.getByRole('button', { name: '执行任务' }).click()
+  await stored.promise
+  const afterRefresh = page.waitForRequest(request => request.method() === 'GET' && /\/ai\/stream\/.*\?after=0/.test(request.url()))
+  try {
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await afterRefresh
+  } finally { release.resolve() }
+  await page.getByText('Which TCP port does Quartz gateway listen on?', { exact: true }).waitFor()
+  assert.equal(await page.locator('.ai-turn').count(), 3)
   await page.getByLabel('问题或关注点').fill('What is the Quartz database archive retention budget policy?')
   await page.getByRole('button', { name: '执行任务' }).click()
   const refusal = page.locator('.ai-turn').last()

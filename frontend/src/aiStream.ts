@@ -15,25 +15,32 @@ export async function readAiStream(path: string, options: RequestInit, onFrame: 
   const decoder = new TextDecoder()
   let buffer = ''
   let complete = false
+  const separator = /\r?\n\r?\n/
   try {
     while (!complete) {
       const { value, done } = await reader.read().catch(() => { throw new StreamDisconnected() })
       if (done) throw new StreamDisconnected()
       buffer += decoder.decode(value, { stream: true })
-      let boundary = buffer.indexOf('\n\n')
-      while (boundary >= 0) {
-        const record = buffer.slice(0, boundary)
-        buffer = buffer.slice(boundary + 2)
-        const lines = record.split('\n')
+      let boundary = separator.exec(buffer)
+      while (boundary) {
+        if (boundary.index > 384 * 1024) throw new StreamDisconnected()
+        const record = buffer.slice(0, boundary.index)
+        buffer = buffer.slice(boundary.index + boundary[0].length)
+        const lines = record.split(/\r?\n/)
         const field = (name: string) => lines.filter(line => line.startsWith(name + ':'))
           .map(line => line.slice(name.length + 1).trimStart()).join('\n')
         const event = field('event')
         if (event) {
-          onFrame({ id: Number(field('id')), event, data: JSON.parse(field('data')) })
+          const id = Number(field('id'))
+          if (!Number.isSafeInteger(id) || id < 0 || id > 128) throw new StreamDisconnected()
+          let data: unknown
+          try { data = JSON.parse(field('data')) } catch { throw new StreamDisconnected() }
+          onFrame({ id, event, data })
           if (event === 'complete' || event === 'error') { complete = true; break }
         }
-        boundary = buffer.indexOf('\n\n')
+        boundary = separator.exec(buffer)
       }
+      if (buffer.length > 384 * 1024) throw new StreamDisconnected()
     }
   } finally {
     await reader.cancel().catch(() => {})

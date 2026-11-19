@@ -5,7 +5,7 @@ import { readAiStream, StreamDisconnected, type AiFrame } from './aiStream'
 
 type Job = { id: string; state: string; attempts: number; error?: string; chunks?: number; indexVersion?: string }
 type Document = { fileId: string; name: string; size: number; supported: boolean; job: Job | null }
-type Citation = { chunkId: string; fileId: string; fileName: string; text: string; page: number; lineStart: number; lineEnd: number; score: number | null }
+type Citation = { chunkId: string; fileId: string; version: string; fileName: string; text: string; page: number; lineStart: number; lineEnd: number; score: number | null }
 type Turn = { requestId: string; question: string; answer: string; mode: 'retrieval' | 'model'; kind: string;
   evidenceStatus?: 'INSUFFICIENT' | 'SUPPORTED' | 'CONFLICTING' | 'SCREENED' | 'EXCERPTS';
   evidence: Citation[]; tools: { tool: string; durationMs: number }[] }
@@ -30,6 +30,8 @@ const failures: Record<string, string> = {
   AI_STORAGE_UNAVAILABLE: '本地索引或会话存储暂时不可用，请稍后重试。',
   AI_OPERATION_TIMEOUT: '本地存储响应超时，请稍后重试。',
   STREAM_NOT_FOUND: '事件已过期或服务重启，请刷新会话后恢复任务。',
+  STREAM_EXPIRED: '事件回放已过期。已完成的结果可在历史中查看。',
+  RUN_INTERRUPTED: '服务中断了这一轮。若已有检查点，可恢复上一次任务。',
 }
 const docs = ref<Document[]>([])
 const historyList = ref<Thread[]>([])
@@ -40,7 +42,10 @@ const question = ref('')
 const error = ref('')
 const busy = ref(false)
 const available = ref(false)
+const searched = ref(false)
+const matches = ref<Citation[]>([])
 const allowExternal = ref(false)
+const pendingModelVerification = ref(false)
 const externalConsent = ref(false)
 const kind = ref<'chat' | 'summarize' | 'compare'>('chat')
 const page = ref(0)
@@ -59,6 +64,17 @@ function describe(failure: unknown) {
 }
 
 const cacheKey = 'filevault:ai-thread:' + props.username
+const replayKey = 'filevault:ai-run:' + props.username
+type Replay = { threadId: string; runId: string; after: number }
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
+
+function savedReplay(): Replay | undefined {
+  try {
+    const item = JSON.parse(sessionStorage.getItem(replayKey) ?? 'null') as Replay | null
+    if (item && uuid.test(item.threadId) && uuid.test(item.runId) &&
+        Number.isInteger(item.after) && item.after >= 0 && item.after <= 128) return item
+  } catch { /* A malformed cursor can be discarded without touching the conversation. */ }
+}
 
 async function loadDocs(index = page.value) {
   const value = await api<Document[]>('/ai/documents?page=' + index)
@@ -89,7 +105,40 @@ function newThread() {
   thread.value = ''
   history.value = { turns: [], progress: 'WAITING', pendingRequestId: null }
   localStorage.removeItem(cacheKey)
+  searched.value = false
+  matches.value = []
   error.value = ''
+}
+
+async function searchDocuments() {
+  if (busy.value || !question.value.trim()) return
+  busy.value = true
+  searched.value = false
+  matches.value = []
+  error.value = ''
+  try {
+    const response = await api<{ evidence: Citation[] }>('/ai/search',
+      json('POST', { fileIds: selected.value, query: question.value.trim(), topK: 5 }))
+    matches.value = response.evidence
+    searched.value = true
+  } catch (failure) { error.value = describe(failure) }
+  finally { busy.value = false }
+}
+
+function sourceUrl(source: Citation) {
+  return '/files/' + encodeURIComponent(source.fileId)
+}
+
+async function openCitation(source: Citation) {
+  try {
+    const file = await api<{ sha256: string }>(sourceUrl(source))
+    if (source.version !== file.sha256) throw new Error('原文件版本已变更。')
+    window.location.assign('/api/v1' + sourceUrl(source) + '/download')
+  } catch {
+    error.value = '来源文件当前不可访问，已清除该文件的引用。'
+    matches.value = matches.value.filter(item => item.fileId !== source.fileId)
+    history.value.turns = history.value.turns.filter(turn => !turn.evidence.some(item => item.fileId === source.fileId))
+  }
 }
 
 async function indexDocument(item: Document) {
@@ -106,6 +155,8 @@ async function send(resume = false) {
   if (busy.value || (!resume && kind.value === 'chat' && !question.value.trim())) return
   busy.value = true
   error.value = ''
+  searched.value = false
+  matches.value = []
   const requestAbort = new AbortController()
   abort = requestAbort
   const prompt = resume ? '恢复任务' : question.value.trim() || (kind.value === 'compare' ? '对比已选文档' : '摘要已选文档')
@@ -121,37 +172,11 @@ async function send(resume = false) {
     const requestId = resume ? history.value.pendingRequestId : crypto.randomUUID()
     if (!requestId) return
     const id = thread.value
-    active.value = '/ai/stream/' + id + '/' + requestId
-    let after = 0
-    const onFrame = ({ id: eventId, event, data }: AiFrame) => {
-      if (eventId && eventId <= after) return
-      if (eventId) after = eventId
-      switch (event) {
-        case 'queued': progress.value = '等待执行'; break
-        case 'started': progress.value = '执行中'; break
-        case 'retrieval_started': progress.value = '检索中'; break
-        case 'retrieval_finished': progress.value = '检索完成'; break
-        case 'evidence_check': progress.value = '验证证据中'; break
-        case 'composing': progress.value = '整理回答中'; break
-        case 'answer': {
-          const turn = data as Turn
-          if (!history.value.turns.some(item => item.requestId === turn.requestId)) history.value.turns.push(turn)
-          break
-        }
-        case 'complete': progress.value = '已完成'; break
-        case 'error': throw new ApiError(409, '任务执行失败。', (data as { code: string }).code)
-      }
-    }
-    try {
-      await readAiStream('/ai/stream/' + kind.value, {
-        ...json('POST', { threadId: id, requestId, query: prompt, resume, externalConsent: externalConsent.value }),
-        signal: requestAbort.signal,
-      }, onFrame)
-    } catch (failure) {
-      if (requestAbort.signal.aborted || !(failure instanceof TypeError || failure instanceof StreamDisconnected)) throw failure
-      progress.value = '正在恢复事件连接'
-      await readAiStream(active.value + '?after=' + after, { signal: requestAbort.signal }, onFrame)
-    }
+    const runId = resume ? crypto.randomUUID() : requestId
+    const cursor = { threadId: id, runId, after: 0 }
+    sessionStorage.setItem(replayKey, JSON.stringify(cursor))
+    await subscribe(cursor, requestAbort.signal, json('POST',
+      { threadId: id, requestId, runId, query: prompt, resume, externalConsent: externalConsent.value }))
     question.value = ''
     await loadHistory(id)
   } catch (failure) {
@@ -166,6 +191,70 @@ async function send(resume = false) {
     abort = undefined
     active.value = ''
     progress.value = ''
+  }
+}
+
+async function subscribe(cursor: Replay, signal: AbortSignal, launch?: RequestInit) {
+  active.value = '/ai/stream/' + cursor.threadId + '/' + cursor.runId
+  const onFrame = ({ id, event, data }: AiFrame) => {
+    if (id && id <= cursor.after) return
+    if (id) {
+      cursor.after = id
+      sessionStorage.setItem(replayKey, JSON.stringify(cursor))
+    }
+    const messages: Record<string, string> = {
+      queued: '等待执行', started: '执行中', retrieval_started: '检索中',
+      retrieval_finished: '检索完成', evidence_check: '验证证据中', composing: '整理回答中', complete: '已完成',
+    }
+    if (messages[event]) progress.value = messages[event]
+    if (event === 'answer') {
+      const turn = data as Turn
+      if (!history.value.turns.some(item => item.requestId === turn.requestId)) history.value.turns.push(turn)
+    }
+    if (event === 'error') {
+      const code = (data as { code: string }).code
+      if (id || ['AI_RESOURCE_NOT_FOUND', 'UNAUTHENTICATED', 'INDEX_REQUIRED'].includes(code)) {
+        sessionStorage.removeItem(replayKey)
+      }
+      throw new ApiError(409, '任务执行失败。', code)
+    }
+  }
+  const replay = () => readAiStream(active.value + '?after=' + cursor.after, { signal }, onFrame)
+  try {
+    if (launch) await readAiStream('/ai/stream/' + kind.value, { ...launch, signal }, onFrame)
+    else await replay()
+  } catch (failure) {
+    if (signal.aborted || !(failure instanceof TypeError || failure instanceof StreamDisconnected)) {
+      if (failure instanceof ApiError && [401, 403, 404, 410].includes(failure.status)) {
+        sessionStorage.removeItem(replayKey)
+      }
+      throw failure
+    }
+    progress.value = '正在恢复事件连接'
+    await replay()
+  }
+  sessionStorage.removeItem(replayKey)
+}
+
+async function restoreReplay(cursor: Replay) {
+  busy.value = true
+  const controller = new AbortController()
+  abort = controller
+  try {
+    await subscribe(cursor, controller.signal)
+    await loadHistory(cursor.threadId)
+  } catch (failure) {
+    if (alive) {
+      error.value = describe(failure)
+      await loadHistory(cursor.threadId).catch(() => {
+        history.value = { turns: [], progress: 'WAITING', pendingRequestId: null }
+      })
+    }
+  } finally {
+    busy.value = false
+    active.value = ''
+    progress.value = ''
+    abort = undefined
   }
 }
 
@@ -202,12 +291,15 @@ async function tick() {
 
 onMounted(async () => {
   try {
-    const status = await api<{ status: string; externalEnabled: boolean }>('/ai/status')
+    const status = await api<{ status: string; externalEnabled: boolean; modelState?: string }>('/ai/status')
     available.value = status.status === 'UP'
     allowExternal.value = status.externalEnabled
+    pendingModelVerification.value = status.modelState === 'unverified'
     await Promise.all([loadDocs(), loadThreads()])
     const previous = localStorage.getItem(cacheKey)
     if (previous) await openThread(previous)
+    const replay = savedReplay()
+    if (alive && replay?.threadId === thread.value) void restoreReplay(replay)
     if (alive) poll = setInterval(tick, 1600)
   } catch (failure) { error.value = describe(failure) }
 })
@@ -253,7 +345,8 @@ onUnmounted(() => {
       </section>
       <section class="card ai-panel">
         <div class="ai-head"><h2>文档助手</h2><button type="button" :disabled="busy" @click="newThread">新会话</button></div>
-        <p v-if="!allowExternal" class="muted">本地检索模式 · 展示证据和来源，模型生成未启用。</p>
+        <p v-if="!allowExternal" class="muted">本地检索模式 · 展示证据和来源。</p>
+        <p v-if="pendingModelVerification" class="muted">外部模型已配置，尚未通过授权调用验证。</p>
         <p v-if="thread" class="muted">当前会话使用创建时选择的文档。要更换范围，请新建会话。</p>
         <details v-if="historyList.length || threadPage">
           <summary>历史会话（{{ historyList.length }}）</summary>
@@ -277,7 +370,7 @@ onUnmounted(() => {
             <summary>来源引用</summary>
             <ol class="ai-sources">
               <li v-for="citation in turn.evidence" :key="citation.chunkId">
-                <a :href="'/api/v1/files/' + encodeURIComponent(citation.fileId) + '/download'">{{ citation.fileName }}</a> · {{ sourceLocation(citation) }}
+                <a :href="'/api/v1' + sourceUrl(citation) + '/download'" @click.prevent="openCitation(citation)">{{ citation.fileName }}</a> · {{ sourceLocation(citation) }}
                 <blockquote>{{ citation.text }}</blockquote>
               </li>
             </ol>
@@ -287,6 +380,16 @@ onUnmounted(() => {
             <ul><li v-for="tool in turn.tools" :key="tool.tool">{{ tool.tool }} · {{ tool.durationMs }} ms</li></ul>
           </details>
         </article>
+        <section v-if="searched" aria-label="原文搜索结果">
+          <h3>原文搜索结果</h3>
+          <p v-if="!matches.length">没有匹配的授权文档。</p>
+          <ol v-else class="ai-sources">
+            <li v-for="citation in matches" :key="citation.chunkId">
+              <a :href="'/api/v1' + sourceUrl(citation) + '/download'" @click.prevent="openCitation(citation)">{{ citation.fileName }}</a> · {{ sourceLocation(citation) }}
+              <blockquote>{{ citation.text }}</blockquote>
+            </li>
+          </ol>
+        </section>
         <form class="ai-form" @submit.prevent="send()">
           <label for="ai-kind">任务</label>
           <select id="ai-kind" v-model="kind" :disabled="busy">
@@ -300,6 +403,7 @@ onUnmounted(() => {
           <p role="status" class="muted">{{ progress || (labels[history.progress] ?? history.progress) }}</p>
           <div class="actions">
             <button class="primary" type="submit" :disabled="busy || (kind === 'chat' && !question.trim())">执行任务</button>
+            <button type="button" :disabled="busy || !question.trim()" @click="searchDocuments">查找原文</button>
             <button v-if="busy" type="button" :disabled="!active" @click="cancelTurn">取消任务</button>
             <button v-if="history.pendingRequestId && !busy" type="button" @click="send(true)">恢复上一次任务</button>
             <button v-if="thread && !busy" type="button" @click="openThread(thread)">刷新会话</button>
