@@ -35,8 +35,9 @@ class AiDocumentsController {
 
     @PostMapping("/documents/{id}/index")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    AiAccess.JobView queue(Principal principal,@PathVariable UUID id) {
-        return access.queue(principal.getName(),id);
+    AiAccess.JobView queue(Principal principal,@PathVariable UUID id,
+                           @RequestParam(defaultValue = "false") boolean rebuild) {
+        return access.queue(principal.getName(),id,rebuild);
     }
 
     @GetMapping("/index-jobs/{id}")

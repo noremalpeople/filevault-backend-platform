@@ -84,7 +84,9 @@ function newThread() {
 async function indexDocument(item: Document) {
   error.value = ''
   try {
-    item.job = await api<Job>('/ai/documents/' + item.fileId + '/index', { method: 'POST' })
+    const path = '/ai/documents/' + item.fileId + '/index'
+    const rebuild = item.job?.state === 'SUCCEEDED'
+    item.job = await api<Job>(rebuild ? path + '?rebuild=true' : path, { method: 'POST' })
     await loadDocs()
   } catch (failure) { error.value = describe(failure) }
 }
@@ -181,8 +183,10 @@ onUnmounted(() => {
             <div class="actions">
               <span class="muted">{{ item.job ? labels[item.job.state] : item.supported ? '未索引' : '不支持索引' }}</span>
               <span v-if="item.job?.state === 'SUCCEEDED'" class="muted">{{ item.job.chunks }} 片</span>
-              <button v-if="item.supported && (!item.job || item.job.state === 'FAILED')"
-                type="button" class="quiet" @click="indexDocument(item)">{{ item.job ? '重试索引' : '创建索引' }}</button>
+              <button v-if="item.supported && (!item.job || ['FAILED', 'SUCCEEDED'].includes(item.job.state))"
+                type="button" class="quiet" :disabled="busy" @click="indexDocument(item)">{{
+                  item.job?.state === 'SUCCEEDED' ? '重建索引' : item.job ? '重试索引' : '创建索引'
+                }}</button>
             </div>
             <p v-if="item.job?.error" class="muted">{{ failures[item.job.error] ?? item.job.error }}</p>
           </li>

@@ -45,6 +45,12 @@ try {
     await row.getByRole('button', { name: '创建索引' }).click()
     await row.getByText('可检索', { exact: true }).waitFor()
   }
+  const firstRow = page.getByRole('listitem').filter({ hasText: files[0].name })
+  const rebuild = page.waitForResponse(response =>
+    response.url().endsWith('/index?rebuild=true') && response.request().method() === 'POST')
+  await firstRow.getByRole('button', { name: '重建索引' }).click()
+  assert.equal((await rebuild).status(), 202)
+  await firstRow.getByText('可检索', { exact: true }).waitFor()
   await save('02-indexed')
   await page.getByRole('checkbox', { name: files[0].name }).check()
   await page.getByLabel('问题或关注点').fill('Which TCP port does the Quartz gateway listen on?')
@@ -75,5 +81,5 @@ try {
   await page.getByRole('link', { name: 'AI 知识库' }).click()
   await page.getByRole('alert').filter({ hasText: '已删除，或当前账号无权访问' }).waitFor()
   assert.equal(await page.locator('.ai-turn').count(), 0)
-  console.log('PASS A5 real Chrome: upload and index, semantic QA citations, compare evidence, multi-turn reload, deletion')
+  console.log('PASS A5 real Chrome: upload, index and rebuild, semantic QA citations, compare evidence, multi-turn reload, deletion')
 } finally { await browser.close() }

@@ -22,14 +22,18 @@ class AiRepository {
             attempts, error_code AS error, chunk_count AS chunks, index_version AS indexVersion
             """;
 
-    void enqueue(String id, long owner, Ref ref) {
+    void enqueue(String id, long owner, Ref ref, boolean rebuild) {
         db.sql("""
                 INSERT INTO ai_index_jobs(id, owner_id, file_id, version) VALUES(?,?,?,?)
-                ON DUPLICATE KEY UPDATE attempts=IF(state='FAILED',0,attempts),
-                    ready_at=IF(state='FAILED',UTC_TIMESTAMP(6),ready_at),
-                    error_code=IF(state='FAILED',NULL,error_code),
-                    state=IF(state='FAILED','PENDING',state)
-                """).params(id, owner, ref.fileId(), ref.version()).update();
+                ON DUPLICATE KEY UPDATE
+                    attempts=IF(state='FAILED' OR (? AND state='SUCCEEDED'),0,attempts),
+                    ready_at=IF(state='FAILED' OR (? AND state='SUCCEEDED'),UTC_TIMESTAMP(6),ready_at),
+                    error_code=IF(state='FAILED' OR (? AND state='SUCCEEDED'),NULL,error_code),
+                    chunk_count=IF((? AND state='SUCCEEDED'),NULL,chunk_count),
+                    index_version=IF((? AND state='SUCCEEDED'),NULL,index_version),
+                    state=IF(state='FAILED' OR (? AND state='SUCCEEDED'),'PENDING',state)
+                """).params(id, owner, ref.fileId(), ref.version(), rebuild, rebuild, rebuild,
+                        rebuild, rebuild, rebuild).update();
     }
 
     IndexJob ownJob(long owner, String id) {

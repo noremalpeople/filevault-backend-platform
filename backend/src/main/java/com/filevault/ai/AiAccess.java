@@ -42,13 +42,13 @@ class AiAccess {
 
     record Document(String fileId,String name,long size,boolean supported,JobView job) { }
 
-    JobView queue(String username, UUID id) {
+    JobView queue(String username, UUID id, boolean rebuild) {
         long owner = owner(username);
         var file = live(owner,id.toString());
         if (!supported(file)) throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT,"UNSUPPORTED_DOCUMENT",
                 "AI indexing supports PDF, TXT, Markdown and CSV files up to 10 MiB.");
         var ref = new AiRepository.Ref(file.id(), file.sha256());
-        jobs.enqueue(UUID.randomUUID().toString(),owner,ref);
+        jobs.enqueue(UUID.randomUUID().toString(),owner,ref,rebuild);
         return JobView.of(jobs.version(owner,ref));
     }
 

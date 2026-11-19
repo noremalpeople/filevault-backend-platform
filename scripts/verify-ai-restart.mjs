@@ -11,9 +11,11 @@ const java = process.env.FILEVAULT_AI_TEST_JAVA
 assert.ok(java, 'Set FILEVAULT_AI_TEST_JAVA to Java 21 and run from the FileVault root.')
 let worker
 
-async function start() {
+async function start(poll = '1200') {
   worker = spawn(java, ['-Xmx384m', '-Djava.io.tmpdir=.local', '-jar',
-    'backend/target/filevault-backend-0.1.0-SNAPSHOT.jar'], { windowsHide: true, stdio: 'ignore' })
+    'backend/target/filevault-backend-0.1.0-SNAPSHOT.jar'], {
+    windowsHide: true, stdio: 'ignore', env: { ...process.env, FILEVAULT_AI_POLL_MS: poll },
+  })
   let spawnError
   worker.once('error', error => { spawnError = error })
   for (let i = 0; i < 100; i++) {
@@ -61,8 +63,15 @@ try {
   assert.equal(failed.error, 'OCR_UNSUPPORTED')
   await owner('/files/' + malformed.id, 204, 'DELETE')
   const source = await uploaded(owner, 'restart-evidence.txt', 'The synthetic recovery phrase is alder nebula.')
-  const saved = await finished(owner, await owner('/ai/documents/' + source.id + '/index', 202, 'POST'))
+  const indexPath = '/ai/documents/' + source.id + '/index'
+  const original = await finished(owner, await owner(indexPath, 202, 'POST'))
+  assert.equal(original.state, 'SUCCEEDED')
+  assert.deepEqual(await owner(indexPath, 202, 'POST'), original)
+  const rebuilding = await owner(indexPath + '?rebuild=true', 202, 'POST')
+  assert.equal(rebuilding.id, original.id)
+  const saved = await finished(owner, rebuilding)
   assert.equal(saved.state, 'SUCCEEDED')
+  assert.equal(saved.indexVersion, original.indexVersion)
   const search = { fileIds: [source.id], query: 'What is the recovery phrase?', topK: 3 }
   const before = await owner('/ai/search', 200, 'POST', search)
   assert.ok(before.evidence[0].text.includes('alder nebula'))
@@ -81,13 +90,22 @@ try {
   const other = await account()
   await other('/ai/conversations/' + thread.id, 404)
   await stop()
-  await start()
+  await start('60000')
   const restored = await account({ ...credentials, returning: true })
   assert.deepEqual(await restored('/ai/index-jobs/' + saved.id, 200), saved)
   const after = await restored('/ai/search', 200, 'POST', search)
   assert.deepEqual(after, before)
-  await restored('/files/' + source.id, 204, 'DELETE')
-  console.log('PASS A6: permanent parse failure, real Java process restart, MySQL job survives, evidence still matches')
+  const deferred = await uploaded(restored, 'pending-restart.txt', 'Restart worker processes new durable tasks.')
+  const pending = await restored('/ai/documents/' + deferred.id + '/index', 202, 'POST')
+  assert.equal((await restored('/ai/index-jobs/' + pending.id, 200)).state, 'PENDING')
+  await stop()
+  await start()
+  const recovered = await account({ ...credentials, returning: true })
+  const completed = await finished(recovered, await recovered('/ai/index-jobs/' + pending.id, 200))
+  assert.equal(completed.state, 'SUCCEEDED')
+  await recovered('/files/' + source.id, 204, 'DELETE')
+  await recovered('/files/' + deferred.id, 204, 'DELETE')
+  console.log('PASS A6: real Java restart restores completed evidence and processes a persisted pending job')
 } finally {
   await stop()
 }
