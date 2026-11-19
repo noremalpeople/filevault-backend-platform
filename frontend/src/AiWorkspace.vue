@@ -1,0 +1,263 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { api, ApiError, json } from './api'
+
+type Job = { id: string; state: string; attempts: number; error?: string; chunks?: number; indexVersion?: string }
+type Document = { fileId: string; name: string; size: number; supported: boolean; job: Job | null }
+type Citation = { chunkId: string; fileId: string; fileName: string; text: string; page: number; lineStart: number; lineEnd: number; score: number | null }
+type Turn = { requestId: string; question: string; answer: string; mode: 'retrieval' | 'model'; kind: string;
+  evidence: Citation[]; tools: { tool: string; durationMs: number }[] }
+type History = { turns: Turn[]; progress: string; pendingRequestId: string | null }
+type Thread = { id: string; createdAt: string }
+
+const props = defineProps<{ username: string }>()
+const labels: Record<string, string> = {
+  PENDING: '等待索引', RUNNING: '正在索引', SUCCEEDED: '可检索', FAILED: '索引失败', CANCELLED: '已失效',
+  WAITING: '等待任务', RETRIEVING: '正在检索或调用工具', READING: '正在读取证据',
+  GENERATING: '模型生成中', COMPOSING: '正在整理证据', DONE: '已完成',
+}
+const failures: Record<string, string> = {
+  OCR_UNSUPPORTED: 'PDF 无可提取文本，扫描件需要 OCR。',
+  INVALID_PDF: 'PDF 无法解析。', AI_UNAVAILABLE: 'DocPilot 当前不可用。', AI_TIMEOUT: '服务处理超时。',
+  EMBEDDING_UNAVAILABLE: '本地模型不可用，请先准备模型文件。',
+  INDEX_REQUIRED: '文档尚未完成索引，或索引版本已失效。',
+  AI_RESOURCE_NOT_FOUND: '文档或会话已删除，或当前账号无权访问。',
+  TURN_IN_PROGRESS: '上一次任务未完成，请刷新状态后恢复。',
+}
+const docs = ref<Document[]>([])
+const historyList = ref<Thread[]>([])
+const history = ref<History>({ turns: [], progress: 'WAITING', pendingRequestId: null })
+const selected = ref<string[]>([])
+const thread = ref('')
+const question = ref('')
+const error = ref('')
+const busy = ref(false)
+const available = ref(false)
+const allowExternal = ref(false)
+const externalConsent = ref(false)
+const kind = ref<'chat' | 'summarize' | 'compare'>('chat')
+const page = ref(0)
+const indexed = computed(() => docs.value.filter(item => item.job?.state === 'SUCCEEDED').length)
+let poll: ReturnType<typeof setInterval> | undefined
+let abort: AbortController | undefined
+let polling = false
+let alive = true
+
+function describe(failure: unknown) {
+  if (failure instanceof ApiError) return failures[failure.code ?? ''] ?? failure.message
+  return failure instanceof Error ? failure.message : '请求失败。'
+}
+
+const cacheKey = 'filevault:ai-thread:' + props.username
+
+async function loadDocs(index = page.value) {
+  const value = await api<Document[]>('/ai/documents?page=' + index)
+  if (!alive) return
+  docs.value = value
+  page.value = index
+}
+
+async function loadHistory(id: string) {
+  const result = await api<History>('/ai/conversations/' + id)
+  if (thread.value === id && alive) history.value = result
+}
+
+async function loadThreads() {
+  historyList.value = await api<Thread[]>('/ai/conversations')
+}
+
+async function openThread(id: string) {
+  thread.value = id
+  localStorage.setItem(cacheKey, id)
+  history.value = { turns: [], progress: 'WAITING', pendingRequestId: null }
+  error.value = ''
+  try { await loadHistory(id) } catch (failure) { error.value = describe(failure) }
+}
+
+function newThread() {
+  thread.value = ''
+  history.value = { turns: [], progress: 'WAITING', pendingRequestId: null }
+  localStorage.removeItem(cacheKey)
+  error.value = ''
+}
+
+async function indexDocument(item: Document) {
+  error.value = ''
+  try {
+    item.job = await api<Job>('/ai/documents/' + item.fileId + '/index', { method: 'POST' })
+    await loadDocs()
+  } catch (failure) { error.value = describe(failure) }
+}
+
+async function send(resume = false) {
+  if (busy.value || (!resume && kind.value === 'chat' && !question.value.trim())) return
+  busy.value = true
+  error.value = ''
+  abort = new AbortController()
+  try {
+    if (!thread.value) {
+      const required = kind.value === 'compare' ? 2 : kind.value === 'summarize' ? 1 : 0
+      if (required && selected.value.length !== required) throw new Error('请选择 ' + required + ' 份可检索的文档。')
+      const opened = await api<{ id: string }>('/ai/conversations', json('POST', { fileIds: selected.value }))
+      await openThread(opened.id)
+      await loadThreads()
+    }
+    const requestId = resume ? history.value.pendingRequestId : crypto.randomUUID()
+    if (!requestId) return
+    const prompt = resume ? '恢复任务' : question.value.trim() || (kind.value === 'compare' ? '对比已选文档' : '摘要已选文档')
+    await api<Turn>('/ai/' + kind.value, {
+      ...json('POST', { threadId: thread.value, requestId, query: prompt, resume, externalConsent: externalConsent.value }),
+      signal: abort.signal,
+    })
+    question.value = ''
+    await loadHistory(thread.value)
+  } catch (failure) {
+    error.value = abort.signal.aborted ? '已停止等待。服务端可能仍在处理，可刷新会话查看状态。' : describe(failure)
+    if (thread.value) await loadHistory(thread.value).catch(() => {})
+  } finally {
+    busy.value = false
+    abort = undefined
+  }
+}
+
+async function deleteThread() {
+  if (!thread.value) return
+  try {
+    await api('/ai/conversations/' + thread.value, { method: 'DELETE' })
+    newThread()
+    await loadThreads()
+  } catch (failure) { error.value = describe(failure) }
+}
+
+function sourceLocation(citation: Citation) {
+  return citation.page ? '第 ' + citation.page + ' 页' : '第 ' + citation.lineStart + '–' + citation.lineEnd + ' 行'
+}
+
+async function tick() {
+  if (polling || !alive) return
+  polling = true
+  try {
+    if (docs.value.some(d => d.job && ['PENDING', 'RUNNING'].includes(d.job.state))) await loadDocs()
+    if ((busy.value || history.value.pendingRequestId) && thread.value) await loadHistory(thread.value)
+  } catch {
+    // The next refresh can recover once the two local services become available again.
+  } finally { polling = false }
+}
+
+onMounted(async () => {
+  try {
+    const status = await api<{ status: string; externalEnabled: boolean }>('/ai/status')
+    available.value = status.status === 'UP'
+    allowExternal.value = status.externalEnabled
+    await Promise.all([loadDocs(), loadThreads()])
+    const previous = localStorage.getItem(cacheKey)
+    if (previous) await openThread(previous)
+    if (alive) poll = setInterval(tick, 1600)
+  } catch (failure) { error.value = describe(failure) }
+})
+onUnmounted(() => {
+  alive = false
+  if (poll) clearInterval(poll)
+  abort?.abort()
+})
+</script>
+
+<template>
+  <main class="workspace" aria-labelledby="ai-title">
+    <div class="page-heading"><h1 id="ai-title">AI 知识库</h1></div>
+    <p v-if="error" role="alert" class="alert alert-error">{{ error }}</p>
+    <p v-if="!available">AI 服务就绪后，可通过当前账号检索已索引的文档。</p>
+    <div v-else class="ai-grid">
+      <section class="card ai-panel">
+        <h2>选择索引文档</h2>
+        <p class="muted">本页 {{ indexed }} 份可检索。未选择文档时，问答检索当前账号最近的可用索引。</p>
+        <ul class="ai-list">
+          <li v-for="item in docs" :key="item.fileId">
+            <label class="ai-document">
+              <input v-model="selected" type="checkbox" :value="item.fileId"
+                :disabled="busy || !!thread || item.job?.state !== 'SUCCEEDED' || (selected.length >= 10 && !selected.includes(item.fileId))" />
+              <span>{{ item.name }}</span>
+            </label>
+            <div class="actions">
+              <span class="muted">{{ item.job ? labels[item.job.state] : item.supported ? '未索引' : '不支持索引' }}</span>
+              <span v-if="item.job?.state === 'SUCCEEDED'" class="muted">{{ item.job.chunks }} 片</span>
+              <button v-if="item.supported && (!item.job || item.job.state === 'FAILED')"
+                type="button" class="quiet" @click="indexDocument(item)">{{ item.job ? '重试索引' : '创建索引' }}</button>
+            </div>
+            <p v-if="item.job?.error" class="muted">{{ failures[item.job.error] ?? item.job.error }}</p>
+          </li>
+        </ul>
+        <div class="actions">
+          <button type="button" :disabled="page === 0" @click="loadDocs(page - 1).catch(e => error = describe(e))">上一页</button>
+          <button type="button" :disabled="docs.length < 30" @click="loadDocs(page + 1).catch(e => error = describe(e))">下一页</button>
+          <button type="button" @click="loadDocs().catch(e => error = describe(e))">刷新索引</button>
+        </div>
+      </section>
+      <section class="card ai-panel">
+        <div class="ai-head"><h2>文档助手</h2><button type="button" :disabled="busy" @click="newThread">新会话</button></div>
+        <p v-if="!allowExternal" class="muted">本地检索模式 · 展示证据和来源，模型生成未启用。</p>
+        <p v-if="thread" class="muted">当前会话使用创建时选择的文档。要更换范围，请新建会话。</p>
+        <details v-if="historyList.length">
+          <summary>历史会话（{{ historyList.length }}）</summary>
+          <ul class="ai-list">
+            <li v-for="item in historyList" :key="item.id">
+              <button type="button" class="quiet" :disabled="busy" @click="openThread(item.id)">{{ item.createdAt }} · {{ item.id.slice(0, 8) }}</button>
+            </li>
+          </ul>
+        </details>
+        <article v-for="turn in history.turns" :key="turn.requestId" class="ai-turn">
+          <strong>{{ turn.question }}</strong>
+          <p class="muted">{{ turn.mode === 'model' ? '模型回答' : '本地检索结果' }}</p>
+          <p class="ai-answer">{{ turn.answer }}</p>
+          <h3 v-if="turn.evidence.length">来源引用</h3>
+          <ol class="ai-sources">
+            <li v-for="citation in turn.evidence" :key="citation.chunkId">
+              <strong>{{ citation.fileName }}</strong> · {{ sourceLocation(citation) }}
+              <blockquote>{{ citation.text }}</blockquote>
+            </li>
+          </ol>
+          <details>
+            <summary>执行步骤</summary>
+            <ul><li v-for="tool in turn.tools" :key="tool.tool">{{ tool.tool }} · {{ tool.durationMs }} ms</li></ul>
+          </details>
+        </article>
+        <form class="ai-form" @submit.prevent="send()">
+          <label for="ai-kind">任务</label>
+          <select id="ai-kind" v-model="kind" :disabled="busy">
+            <option value="chat">文档问答</option><option value="summarize">文档摘要</option><option value="compare">多文档比较</option>
+          </select>
+          <label for="ai-query">问题或关注点</label>
+          <textarea id="ai-query" v-model="question" maxlength="2000" rows="3" :disabled="busy"></textarea>
+          <label v-if="allowExternal" class="ai-document"><input v-model="externalConsent" type="checkbox" :disabled="busy" />
+            同意本次将问题和授权文档片段发送给配置的模型服务
+          </label>
+          <p role="status" class="muted">{{ labels[history.progress] ?? history.progress }}</p>
+          <div class="actions">
+            <button class="primary" type="submit" :disabled="busy || (kind === 'chat' && !question.trim())">执行任务</button>
+            <button v-if="busy" type="button" @click="abort?.abort()">停止等待</button>
+            <button v-if="history.pendingRequestId && !busy" type="button" @click="send(true)">恢复上一次任务</button>
+            <button v-if="thread && !busy" type="button" @click="openThread(thread)">刷新会话</button>
+            <button v-if="thread && !busy" type="button" class="quiet" @click="deleteThread">删除会话</button>
+          </div>
+        </form>
+      </section>
+    </div>
+  </main>
+</template>
+
+<style scoped>
+.ai-grid { display: grid; grid-template-columns: minmax(250px, .85fr) minmax(340px, 1.6fr); gap: 18px; align-items: start; }
+.ai-panel { padding: 20px; min-width: 0; }
+.ai-head, .ai-document { display: flex; gap: 10px; align-items: center; }
+.ai-head { justify-content: space-between; }
+.ai-document { overflow-wrap: anywhere; }
+.ai-list { list-style: none; padding: 0; margin: 14px 0; }
+.ai-list li, .ai-turn { border-bottom: 1px solid #e2e6eb; padding: 12px 0; }
+.ai-turn h3 { margin: 10px 0 4px; font-size: 15px; }
+.ai-form { display: grid; gap: 8px; margin-top: 15px; }
+.ai-form select, .ai-form textarea { font: inherit; color: inherit; border: 1px solid #d6dce4; border-radius: 8px; padding: 8px; }
+.ai-sources { padding-left: 22px; }
+.ai-sources blockquote, .ai-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-sources blockquote { margin: 5px 0 12px; padding-left: 12px; border-left: 2px solid #c9d6e4; }
+@media (max-width: 740px) { .ai-grid { grid-template-columns: 1fr; } }
+</style>

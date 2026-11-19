@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict'
+import { chromium } from 'playwright-core'
+import { randomBytes } from 'node:crypto'
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { syntheticPdf } from './synthetic-pdf.mjs'
+
+const base = new URL(process.env.FILEVAULT_BROWSER_URL ?? 'http://127.0.0.1:8091')
+assert.equal(base.hostname, '127.0.0.1')
+assert.equal(base.protocol, 'http:')
+const browser = await chromium.launch({ channel: 'chrome', headless: true, chromiumSandbox: true })
+try {
+  const page = await (await browser.newContext({ viewport: { width: 1440, height: 1080 } })).newPage()
+  page.setDefaultTimeout(35_000)
+  const screenshotRoot = process.env.FILEVAULT_AI_SCREENSHOTS
+  async function save(name) {
+    if (!screenshotRoot) return
+    await mkdir(screenshotRoot, { recursive: true })
+    await page.screenshot({ path: join(screenshotRoot, name + '.png'), fullPage: true })
+  }
+  await page.goto(base.href)
+  await page.getByRole('button', { name: '创建账号' }).click()
+  await page.getByLabel('用户名').fill('a5_' + randomBytes(5).toString('hex'))
+  await page.getByLabel('密码').fill(randomBytes(16).toString('hex'))
+  await page.getByRole('button', { name: '注册', exact: true }).click()
+  await page.getByText('账号已创建，可以登录。').waitFor()
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await page.getByRole('heading', { name: '我的文件' }).waitFor()
+  const files = [
+    { name: 'quartz-network.pdf', mimeType: 'application/pdf',
+      buffer: syntheticPdf('Quartz gateway listens on TCP port 7319. TLS protects transport.') },
+    { name: 'cobalt-network.md', mimeType: 'text/markdown',
+      buffer: Buffer.from('# Cobalt gateway\nCobalt gateway listens on TCP port 8294. TLS protects transport.') },
+  ]
+  for (const file of files) {
+    await page.locator('input[type=file]').setInputFiles(file)
+    await page.getByRole('button', { name: '开始上传' }).click()
+    await page.getByRole('row').filter({ hasText: file.name }).waitFor()
+  }
+  await save('01-files')
+  await page.getByRole('link', { name: 'AI 知识库' }).click()
+  await page.getByText('本地检索模式', { exact: false }).waitFor()
+  for (const file of files) {
+    const row = page.getByRole('listitem').filter({ hasText: file.name })
+    await row.getByRole('button', { name: '创建索引' }).click()
+    await row.getByText('可检索', { exact: true }).waitFor()
+  }
+  await save('02-indexed')
+  await page.getByRole('checkbox', { name: files[0].name }).check()
+  await page.getByLabel('问题或关注点').fill('Which TCP port does the Quartz gateway listen on?')
+  await page.getByRole('button', { name: '执行任务' }).click()
+  await page.getByText('Quartz gateway listens on TCP port 7319.', { exact: false }).waitFor()
+  assert.ok(await page.getByText('第 1 页', { exact: false }).count())
+  await page.getByText('执行步骤', { exact: true }).click()
+  await page.getByText('search_documents', { exact: false }).waitFor()
+  await save('03-question')
+  await page.getByLabel('问题或关注点').fill('And what port is it?')
+  await page.getByRole('button', { name: '执行任务' }).click()
+  await page.getByText('And what port is it?', { exact: true }).waitFor()
+  await page.reload()
+  await page.getByText('And what port is it?', { exact: true }).waitFor()
+  assert.equal(await page.locator('.ai-turn').count(), 2)
+  await page.getByRole('button', { name: '新会话', exact: true }).click()
+  await page.getByRole('checkbox', { name: files[0].name }).check()
+  await page.getByRole('checkbox', { name: files[1].name }).check()
+  await page.getByLabel('任务', { exact: true }).selectOption('compare')
+  await page.getByRole('button', { name: '执行任务' }).click()
+  await page.locator('.ai-sources').getByText('8294', { exact: false }).waitFor()
+  assert.ok(await page.locator('.ai-sources').getByText('7319', { exact: false }).count())
+  await save('04-compare')
+  await page.getByRole('link', { name: '返回文件' }).click()
+  await page.getByRole('row').filter({ hasText: files[0].name }).getByRole('button', { name: '删除', exact: true }).click()
+  await page.getByRole('button', { name: '确认删除', exact: true }).click()
+  await page.getByRole('row').filter({ hasText: files[0].name }).waitFor({ state: 'detached' })
+  await page.getByRole('link', { name: 'AI 知识库' }).click()
+  await page.getByRole('alert').filter({ hasText: '已删除，或当前账号无权访问' }).waitFor()
+  assert.equal(await page.locator('.ai-turn').count(), 0)
+  console.log('PASS A5 real Chrome: upload and index, semantic QA citations, compare evidence, multi-turn reload, deletion')
+} finally { await browser.close() }

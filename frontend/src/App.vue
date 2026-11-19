@@ -2,10 +2,12 @@
 import { computed, onMounted, ref } from 'vue'
 import { api, ApiError, clearCsrf, json, type Share, type VaultFile } from './api'
 import { sendFile } from './resume'
+import AiWorkspace from './AiWorkspace.vue'
 
 type PublicFile = Pick<VaultFile, 'displayName' | 'sizeBytes' | 'mediaType'> & { expiresAt: string }
 type ActiveShare = Pick<Share, 'id' | 'expiresAt'>
 const user = ref('')
+const aiWorkspace = ref(new URLSearchParams(location.search).get('view') === 'ai')
 const username = ref('')
 const password = ref('')
 const registering = ref(false)
@@ -258,6 +260,7 @@ onMounted(async () => {
       <span class="brand-mark" aria-hidden="true">F</span><span>FileVault</span>
     </a>
     <div v-if="user" class="userbar">
+      <a class="quiet" :href="aiWorkspace ? '/' : '/?view=ai'">{{ aiWorkspace ? '返回文件' : 'AI 知识库' }}</a>
       <span class="account">{{ user }}</span>
       <button class="quiet" type="button" :disabled="busy" @click="logout">退出</button>
     </div>
@@ -292,6 +295,7 @@ onMounted(async () => {
     </section>
   </main>
 
+  <AiWorkspace v-else-if="aiWorkspace" :username="user" />
   <main v-else class="workspace">
     <div class="page-heading">
       <h1>我的文件</h1>

@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "test": "vitest run",
-    "test:browser": "node tests/browser.mjs"
+    "test:browser": "node tests/browser.mjs",
+    "test:ai-browser": "node tests/ai-browser.mjs"
   },
   "dependencies": {
     "@noble/hashes": "^2.0.1",
