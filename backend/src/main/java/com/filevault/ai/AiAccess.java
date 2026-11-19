@@ -3,6 +3,7 @@ package com.filevault.ai;
 import com.filevault.common.ApiException;
 import com.filevault.file.FileMapper;
 import com.filevault.user.UserMapper;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -25,13 +26,15 @@ class AiAccess {
     private final FileMapper files;
     private final UserMapper users;
     private final JsonMapper json;
+    private final MeterRegistry meters;
 
-    AiAccess(AiRepository jobs, DocPilotClient client, FileMapper files, UserMapper users, JsonMapper json) {
+    AiAccess(AiRepository jobs, DocPilotClient client, FileMapper files, UserMapper users, JsonMapper json, MeterRegistry meters) {
         this.jobs = jobs;
         this.client = client;
         this.files = files;
         this.users = users;
         this.json = json;
+        this.meters = meters;
     }
 
     record JobView(String id, String state, int attempts, String error, Integer chunks, String indexVersion) {
@@ -70,7 +73,8 @@ class AiAccess {
     JsonNode search(String username, List<UUID> ids, String query, int topK) {
         long owner = owner(username);
         var refs = scope(owner,ids);
-        var result = client.post("/internal/search", Map.of("owner",owner,"refs",refs,"query",query,"topK",topK));
+        JsonNode result = meters.timer("filevault.ai.search").record(
+                () -> client.post("/internal/search",Map.of("owner",owner,"refs",refs,"query",query,"topK",topK)));
         verify(owner,refs);
         return withSources(owner,refs,result);
     }
@@ -112,6 +116,12 @@ class AiAccess {
     private void annotate(Map<AiRepository.Ref,String> names,JsonNode result) {
         if (result.isObject()) {
             if (result.has("chunkId")) {
+                boolean page = result.path("page").asInt() > 0;
+                int start = result.path("lineStart").asInt();
+                if (!result.path("chunkId").asText().matches("[a-f0-9]{64}") || !result.path("text").isTextual()
+                        || !page && (start <= 0 || result.path("lineEnd").asInt() < start)) {
+                    throw new ApiException(HttpStatus.BAD_GATEWAY,"INVALID_CITATION","A source citation was invalid.");
+                }
                 String name = names.get(new AiRepository.Ref(result.path("fileId").asText(),result.path("version").asText()));
                 if (name == null) throw missing();
                 ((tools.jackson.databind.node.ObjectNode) result).put("fileName",name);

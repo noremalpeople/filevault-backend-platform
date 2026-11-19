@@ -3,6 +3,7 @@ package com.filevault.ai;
 import com.filevault.common.ApiException;
 import com.filevault.file.FileMapper;
 import com.filevault.storage.LocalStorage;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.http.HttpRequest;
@@ -31,15 +32,17 @@ class AiIndexer {
     private final FileMapper files;
     private final LocalStorage storage;
     private final ThreadPoolTaskExecutor pool;
+    private final MeterRegistry meters;
     private final AtomicBoolean busy = new AtomicBoolean();
 
     AiIndexer(AiRepository jobs, DocPilotClient client, FileMapper files, LocalStorage storage,
-              @Qualifier("docPilotIndexExecutor") ThreadPoolTaskExecutor pool) {
+              @Qualifier("docPilotIndexExecutor") ThreadPoolTaskExecutor pool, MeterRegistry meters) {
         this.jobs = jobs;
         this.client = client;
         this.files = files;
         this.storage = storage;
         this.pool = pool;
+        this.meters = meters;
     }
 
     @Scheduled(initialDelayString = "${filevault.ai.poll-ms}", fixedDelayString = "${filevault.ai.poll-ms}")
@@ -81,14 +84,27 @@ class AiIndexer {
             var result = client.send("/internal/index","POST",HttpRequest.BodyPublishers.fromPublisher(stream,file.sizeBytes()),
                     Map.of("Content-Type","application/octet-stream","X-Owner",Long.toString(job.owner()),
                     "X-File",ref.fileId(),"X-Version",ref.version(),"X-Format",format(file)));
-            if (files.find(job.owner(),job.fileId()) == null) {
+            var current = files.find(job.owner(),job.fileId());
+            if (current == null) {
                 invalidate(job);
                 return;
             }
-            jobs.done(job.id(), token, "SUCCEEDED", null, result.path("chunks").asInt(), result.path("indexVersion").asText());
+            if (!current.sha256().equals(job.version())) {
+                jobs.done(job.id(),token,"CANCELLED","FILE_UNAVAILABLE",0,null);
+                return;
+            }
+            int chunks = result.path("chunks").asInt();
+            String indexVersion = result.path("indexVersion").asText();
+            if (chunks < 1 || chunks > 1000 || !indexVersion.matches("[a-f0-9]{16}")) {
+                throw new ApiException(org.springframework.http.HttpStatus.BAD_GATEWAY,"INDEX_INVALID_RESPONSE",
+                        "DocPilot returned an invalid index result.");
+            }
+            jobs.done(job.id(), token, "SUCCEEDED", null, chunks, indexVersion);
+            meters.counter("filevault.ai.index.outcome","status","succeeded").increment();
             LOG.atInfo().addKeyValue("jobId",job.id()).addKeyValue("chunks",result.path("chunks").asInt()).log("AI index succeeded");
         } catch (ApiException failure) {
             boolean retry = attempt < 3 && (failure.status().is5xxServerError() || failure.status().value()==429);
+            meters.counter("filevault.ai.index.outcome","status",retry ? "retry" : "failed").increment();
             jobs.done(job.id(),token,retry ? "PENDING" : "FAILED",failure.code(),0,null);
             LOG.atWarn().addKeyValue("jobId",job.id()).addKeyValue("errorCode",failure.code()).log("AI index failed");
         }
