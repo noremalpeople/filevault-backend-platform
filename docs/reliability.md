@@ -49,3 +49,15 @@ F6 增加独立的 `storage_audit_jobs` 表。默认每 30 秒轮询，在每小
 失败后按尝试次数延迟重试，默认基数为 60 秒，含首次执行在内最多尝试 3 次。进程退出留下的 RUNNING 记录在默认 900 秒租约到期后可重新领取，次数用尽的任务标记为失败。旧领取者失去领取令牌后无法覆盖新状态。对账本身只读，重复运行会保留用户文件。该设计面向 Windows 单实例。长时间扫描跨越租约时，单进程内存集合避免重新提交。多实例需要额外的心跳或领导者协调。设置 `FILEVAULT_MAINTENANCE_ENABLED=false` 停止巡检调度，设置 `FILEVAULT_UPLOAD_CLEANUP_ENABLED=false` 关闭临时分片维护。
 
 文件统计由 Spring Cache 和 Caffeine 按认证用户的数据库 ID 缓存，默认 30 秒、最多 1024 项。创建、重命名和软删除成功提交后失效。统计按逻辑文件计数和求和，上传去重及配额仍查询数据库。缓存是单实例视图，外部 SQL 修改最多等待 TTL，不能代替权限校验。
+## A12 双服务故障验收
+
+运行 `$env:FILEVAULT_VERIFY_FAULTS='true'` 后执行 `.\scripts\start-filevault-ai.ps1 -SkipBuild -VerifyRestart`，可在 Windows 启用本地隔离故障代理和真实服务测试。以下使用临时合成资料。
+
+- 测试 JVM 的 JDBC 连接经 TCP 代理短暂切断，Actuator 返回 503，恢复连接后返回 UP，真实 MySQL 服务保持运行。
+- JVM 重启后查询到原已完成任务，重启前的待处理任务继续执行。同一版本重复索引保留任务 ID 和分块代际，无文本 PDF 返回永久错误。
+- 真实 SSE 首事件后主动断开，再以 GET 回放。提交轮数为 1。错误或缺失 CSRF、其他账号会话、伪造会话被拒绝。
+- 开始第二轮并暂扣 Python 的实际回答帧。并发搜索与软删除结束后释放回答，Java 给出权限错误且不输出正文。软删除后的历史回放和检索也被拒绝。
+- 真实 MCP 以当前 Session 返回本人的引用，拒绝访问另一账号已索引文件。内部取消端点的错误密钥与 owner 隔离在 Python HTTP 测试中验证。
+- Windows 启动脚本退出后恢复原进程环境，移除本来不存在的变量。可在同一 PowerShell 会话再次启动验收。
+
+Node fetch 从开始请求到收到首条完整 Java SSE 事件为 77.55 ms，仅 1 次，包含本机 HTTP、授权和测试代理，模型已预热。并发检索延迟、CPU、内存和工具时间详见独立 DocPilot 的 `docs/a12-reliability.md`。 [首事件与故障原始数据](a12-sse-result.json)

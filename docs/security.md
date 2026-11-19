@@ -1,5 +1,9 @@
 # 安全边界
 
+## SSE 授权
+
+启动与取消沿用 Session 和 CSRF。事件回放重新核验会话所有者、文档当前状态和 SHA-256。Java 也在输出带片段的回答事件前核验，即使 Python 已经生成回答。实际故障试验在软删除完成之后释放本机代理暂扣的回答，Java 返回权限错误且不交付正文。 [SSE](a11-sse.md) · [故障验收](reliability.md#a12-双服务故障验收)
+
 服务和数据库绑定本机回环地址。敏感设置、生成的凭据、数据库文件和运行日志放在 Git 忽略的本地路径。Flyway 开发账号仅授权本项目库。Actuator 只公开健康总状态。
 
 F1 使用 Spring Security 的 BCrypt 委托编码器、HttpOnly / SameSite=Strict 的同源 Cookie 和 CSRF 检查。认证后每个文件查询都按当前用户过滤。文件名仅用于显示和下载头，物理文件使用服务端 UUID，并检查目录真实路径。仅允许 PDF、UTF-8 文本、Markdown、CSV、PNG、JPEG，按格式核对文件头或 UTF-8 内容，下载强制附件且禁止 MIME 嗅探。此检查只判断文件格式，尚未接入恶意软件扫描。

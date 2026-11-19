@@ -66,6 +66,8 @@ Pop-Location
 
 将独立的 `docpilot-agent` 放在同一父目录，按 [AI 集成指南](docs/ai-integration.md) 安装并启动。关闭 AI 时可独立运行原有文件工作区。
 
+A11 提供真实工具事件和断线回放。A12 验证答复转发前重新授权、真实 MySQL 连接恢复和跨账号 MCP 拒绝。 [SSE 接口与验收](docs/a11-sse.md) · [故障验收](docs/reliability.md#a12-双服务故障验收)
+
 ![真实 Chrome 验收的文档问答与引用](docs/ai-screenshots/03-question.png)
 
 [索引状态](docs/ai-screenshots/02-indexed.png) · [两份合成文档的证据比较](docs/ai-screenshots/04-compare.png)

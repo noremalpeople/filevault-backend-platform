@@ -105,3 +105,15 @@ Python 全量另真实重启 Uvicorn，验证 Chroma 与 SQLite 恢复，并用�
 $env:FILEVAULT_IT = 'true'
 .\mvnw.cmd -o -s "$root/.local/session-settings.xml" "-Dmaven.repo.local=$root/.local/maven-repository" "-DargLine=-Djava.io.tmpdir=$root/.local" clean verify
 ```
+
+## A10–A12 最终回归
+
+| 命令或入口 | 结果 |
+|---|---|
+| Maven Wrapper `clean verify`，`FILEVAULT_IT=true` | Java 42 项通过，0 失败、0 错误、0 跳过，真实 MySQL 8.4 与 8 个 Flyway 迁移 |
+| `npm.cmd test`，`npm.cmd run build` | Vue 6 项通过，0 失败、0 跳过，类型检查和生产构建成功 |
+| DocPilot `python -m ruff check .`，`python -m pytest -q` | Ruff 通过，32 项通过，0 失败、0 跳过，含真实 Uvicorn 重启与 Chroma 文件锁 |
+| `npm.cmd run test:browser`，`node tests/ai-browser.mjs` | 真实 Chrome 文件回归和 SSE 截断后 GET 恢复通过 |
+| `scripts/start-filevault-ai.ps1 -SkipBuild -VerifyRestart`，`FILEVAULT_VERIFY_FAULTS=true` | 隔离 JDBC 恢复，Java 重启与未完成任务恢复，真实 MCP 与 SSE 权限边界通过 |
+
+故障测试环境仍连接本机真实 MySQL。驱动故障只中断测试 JVM 的独立环回代理连接。另一个环回代理暂扣 Python 的真实回答帧，软删除成功后释放，验证 Java 在正文转发前拒绝来源权限已失效的回答。 [故障细节与测量](reliability.md#a12-双服务故障验收)

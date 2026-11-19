@@ -27,6 +27,8 @@ const failures: Record<string, string> = {
   TURN_IN_PROGRESS: '上一次任务未完成，请刷新状态后恢复。',
   TURN_CANCELLED: '任务已取消。可以恢复上一次任务。',
   TURN_TIMEOUT: '任务执行超时，可恢复上一次任务。',
+  AI_STORAGE_UNAVAILABLE: '本地索引或会话存储暂时不可用，请稍后重试。',
+  AI_OPERATION_TIMEOUT: '本地存储响应超时，请稍后重试。',
   STREAM_NOT_FOUND: '事件已过期或服务重启，请刷新会话后恢复任务。',
 }
 const docs = ref<Document[]>([])

@@ -68,6 +68,8 @@ class AiEventStream {
                         }
                     } catch (ApiException rejected) {
                         output.write(error(rejected.code()));
+                    } catch (org.springframework.dao.DataAccessException unavailable) {
+                        output.write(error("AI_UNAVAILABLE"));
                     } catch (IllegalStateException expired) {
                         output.write(error("UNAUTHENTICATED"));
                     } catch (tools.jackson.core.JacksonException invalid) {
