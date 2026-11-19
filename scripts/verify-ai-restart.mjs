@@ -53,7 +53,8 @@ try {
   await start()
   await verifyIndex()
   const credentials = { username: 'a6_' + randomBytes(8).toString('hex'), password: randomBytes(16).toString('hex') }
-  const owner = await account(credentials)
+  let session
+  const owner = await account(credentials, value => { session = value })
   const malformed = await uploaded(owner, 'no-text.pdf', syntheticPdf(' '), 'application/pdf')
   const failed = await finished(owner, await owner('/ai/documents/' + malformed.id + '/index', 202, 'POST'))
   assert.equal(failed.state, 'FAILED')
@@ -65,6 +66,17 @@ try {
   const search = { fileIds: [source.id], query: 'What is the recovery phrase?', topK: 3 }
   const before = await owner('/ai/search', 200, 'POST', search)
   assert.ok(before.evidence[0].text.includes('alder nebula'))
+  const docPilot = process.env.FILEVAULT_AI_TEST_DOCPILOT
+  if (docPilot) {
+    const python = process.env.FILEVAULT_AI_TEST_PYTHON
+    const { DOCPILOT_INTERNAL_KEY, FILEVAULT_AI_KEY, FILEVAULT_DB_PASSWORD, ...env } = process.env
+    const child = spawn(python, ['-m', 'scripts.verify_mcp_filevault'], {
+      cwd: docPilot, windowsHide: true, stdio: 'inherit',
+      env: { ...env, FILEVAULT_MCP_URL: base, FILEVAULT_MCP_SESSION: session,
+        FILEVAULT_MCP_TEST_FILE: source.id },
+    })
+    assert.equal((await once(child, 'exit'))[0], 0, 'Real MCP integration failed')
+  }
   const thread = await owner('/ai/conversations', 201, 'POST', { fileIds: [source.id] })
   const other = await account()
   await other('/ai/conversations/' + thread.id, 404)

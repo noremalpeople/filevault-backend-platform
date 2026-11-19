@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { syntheticPdf } from '../frontend/tests/synthetic-pdf.mjs'
 
 const api = (process.env.FILEVAULT_AI_TEST_URL ?? 'http://127.0.0.1:8091') + '/api/v1'
-export async function account(credentials) {
+export async function account(credentials, authenticated = () => {}) {
   let cookie
   let csrf
   async function call(path, status, method = 'GET', body = undefined) {
@@ -29,6 +29,7 @@ export async function account(credentials) {
   if (!credentials?.returning) await call('/auth/register', 201, 'POST', { username, password })
   await call('/auth/login', 204, 'POST', new URLSearchParams({ username, password }))
   csrf = await call('/auth/csrf', 200)
+  authenticated(cookie?.split('=')[1])
   return call
 }
 
