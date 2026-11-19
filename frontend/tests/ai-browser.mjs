@@ -26,11 +26,20 @@ try {
   await page.getByText('账号已创建，可以登录。').waitFor()
   await page.getByRole('button', { name: '登录', exact: true }).click()
   await page.getByRole('heading', { name: '我的文件' }).waitFor()
+  const bilingual = [
+    { file: { name: 'finch-gallery.txt', mimeType: 'text/plain', buffer: Buffer.from(
+      'The Finch display case temperature sensor calibration interval is 16 hours.') },
+      question: 'Finch 展柜温度传感器多久校准一次？', citation: 'sensor calibration interval is 16 hours' },
+    { file: { name: 'linden-orchard.txt', mimeType: 'text/plain', buffer: Buffer.from(
+      'Linden 光照传感器的检查间隔为十一小时。') },
+      question: 'How often is the Linden light sensor checked?', citation: '光照传感器的检查间隔为十一小时' },
+  ]
   const files = [
     { name: 'quartz-network.pdf', mimeType: 'application/pdf',
       buffer: syntheticPdf('Quartz gateway listens on TCP port 7319. TLS protects transport.') },
     { name: 'cobalt-network.md', mimeType: 'text/markdown',
       buffer: Buffer.from('# Cobalt gateway\nCobalt gateway listens on TCP port 8294. TLS protects transport.') },
+    ...bilingual.map(item => item.file),
   ]
   for (const file of files) {
     await page.locator('input[type=file]').setInputFiles(file)
@@ -130,5 +139,19 @@ try {
   await page.getByRole('link', { name: 'AI 知识库' }).click()
   await page.getByRole('alert').filter({ hasText: '已删除，或当前账号无权访问' }).waitFor()
   assert.equal(await page.locator('.ai-turn').count(), 0)
+  for (const item of bilingual) {
+    await page.getByRole('button', { name: '新会话', exact: true }).click()
+    for (const file of files.slice(1)) {
+      await page.getByRole('checkbox', { name: file.name }).setChecked(file.name === item.file.name)
+    }
+    await page.getByLabel('任务', { exact: true }).selectOption('chat')
+    await page.getByLabel('问题或关注点').fill(item.question)
+    await page.getByRole('button', { name: '执行任务' }).click()
+    const turn = page.locator('.ai-turn').last()
+    await turn.getByRole('link', { name: item.file.name, exact: true }).waitFor()
+    await turn.getByText(item.citation, { exact: false }).waitFor()
+    assert.equal(await turn.getByText('授权文档证据不足').count(), 0)
+  }
   console.log('PASS A11 real Chrome: upstream SSE prefix, browser replay without repost, citations, refusal, summary, compare, reload, deletion')
+  console.log('PASS A21 real Chrome: English-to-Chinese and Chinese-to-English question evidence through the live SSE stack')
 } finally { await browser.close() }

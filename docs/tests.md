@@ -121,3 +121,11 @@ $env:FILEVAULT_IT = 'true'
 ## A13–A20 最终回归
 
 本机 Java 44 项、DocPilot Python 64 项与 Vue 9 项均通过，失败及跳过均为 0。后端构建使用真实 MySQL 和 Flyway V9，Vue 通过类型检查及生产构建，Ruff 和两条系统 Chrome 流程通过。独立双进程重启测试确认 16 条事件回放顺序与单轮幂等。 [命令、环境和边界](a20-delivery.md)
+
+## A21 回归
+
+Windows 上执行 Maven Wrapper `clean verify`，真实 MySQL 模式通过 44 项，失败、错误、跳过均为 0。前端 `npm.cmd test` 通过 9 项，`npm.cmd run build` 通过。DocPilot 执行 Ruff 和 pytest，69 项通过，失败与跳过均为 0。
+
+启动本机 Java 与 DocPilot 后，使用系统 Chrome 执行 `npm.cmd run test:browser` 和 `node tests/ai-browser.mjs`，文件工作区与 AI 工作区均通过。新增实测一问中查英、一问英查中，两轮均通过真实 SSE 返回对应文件和原文。 [浏览器测试](../frontend/tests/ai-browser.mjs)
+
+`scripts/start-filevault-ai.ps1 -SkipBuild -VerifyInFlight` 分别强制终止处于运行状态的 Java 和 Python。实测 Java 从第 8 条事件续接，Python 重启后能从已保存的检查点显式恢复，均保留唯一完成轮次。 [执行中崩溃与恢复](a21-in-flight.md)

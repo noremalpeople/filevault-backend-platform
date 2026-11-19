@@ -68,6 +68,8 @@ Pop-Location
 
 当前 SSE 使用 MySQL 保存事件和终态，从 SQLite 读取已授权的完成轮次。双服务重启后可以按游标恢复已完成任务。浏览器可直接搜索原文、查看带页码或行号的证据，并在下载时复核原件。 [SSE 持久化接口](docs/a17-journal.md) · [跨服务故障验收](docs/a20-delivery.md)
 
+A21 新增真实执行中崩溃验收。Java 重启可以接回尚在运行的 Python 流。Python 重启后，可从已保存的 SQLite 检查点显式恢复原请求。 [故障注入结果与复现](docs/a21-in-flight.md)
+
 ![真实 Chrome 验收的文档问答与引用](docs/ai-screenshots/03-question.png)
 
 [索引状态](docs/ai-screenshots/02-indexed.png) · [两份合成文档的证据比较](docs/ai-screenshots/04-compare.png)

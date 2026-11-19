@@ -6,11 +6,12 @@ param(
     [switch]$SkipBuild,
     [switch]$Smoke,
     [switch]$VerifyRestart,
-    [switch]$VerifyJournal
+    [switch]$VerifyJournal,
+    [switch]$VerifyInFlight
 )
 $ErrorActionPreference = 'Stop'
-if (@($Smoke,$VerifyRestart,$VerifyJournal).Where({ $_.IsPresent }).Count -gt 1) {
-    throw 'Choose Smoke, VerifyRestart, or VerifyJournal.'
+if (@($Smoke,$VerifyRestart,$VerifyJournal,$VerifyInFlight).Where({ $_.IsPresent }).Count -gt 1) {
+    throw 'Choose Smoke, VerifyRestart, VerifyJournal, or VerifyInFlight.'
 }
 $root = Split-Path -Parent $PSScriptRoot
 $doc = (Resolve-Path -LiteralPath $DocPilotPath).Path
@@ -87,12 +88,13 @@ try {
     Set-LocalEnvironment 'DOCPILOT_JAVA_AUTHORITY_URL' "http://127.0.0.1:$javaPort/internal/docpilot/verify"
     Set-LocalEnvironment 'FILEVAULT_WEB_ROOT' ([Uri]::new($dist + [IO.Path]::DirectorySeparatorChar)).AbsoluteUri
     if (!$env:FILEVAULT_STORAGE_ROOT) { Set-LocalEnvironment 'FILEVAULT_STORAGE_ROOT' (Join-Path $root '.local/storage') }
-    if ($VerifyJournal) {
+    if ($VerifyJournal -or $VerifyInFlight) {
         Set-LocalEnvironment 'FILEVAULT_AI_TEST_JAVA' $java
         Set-LocalEnvironment 'FILEVAULT_AI_TEST_URL' "http://127.0.0.1:$javaPort"
         Set-LocalEnvironment 'FILEVAULT_AI_TEST_DOCPILOT' $doc
         Set-LocalEnvironment 'FILEVAULT_AI_TEST_PYTHON' $python
-        & node.exe scripts/verify-journal-restart.mjs
+        $journalOptions = @(if ($VerifyInFlight) { '--in-flight' })
+        & node.exe scripts/verify-journal-restart.mjs @journalOptions
         if ($LASTEXITCODE) { throw 'Durable stream restart verification failed.' }
         return
     }

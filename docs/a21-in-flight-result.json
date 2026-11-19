@@ -1,0 +1,15 @@
+{
+  "java": {
+    "cursorAtCrash": 8,
+    "replayedEvents": 8,
+    "turns": 1
+  },
+  "python": {
+    "cursorAtCrash": 8,
+    "failedCode": "RUN_INTERRUPTED",
+    "checkpointResumed": true,
+    "turns": 1
+  },
+  "crossOwnerDenied": true,
+  "deletedSourceDenied": true
+}
