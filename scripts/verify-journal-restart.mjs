@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { account } from './verify-ai-index.mjs'
@@ -81,6 +81,7 @@ try {
   assert.equal(first.status, 200)
   assert.equal(second.status, 200)
   const [initial, parallel] = await Promise.all([first.text().then(frames), second.text().then(frames)])
+  const completedMs = Math.round((performance.now() - start) * 100) / 100
   assert.deepEqual(parallel, initial)
   assert.ok(initial.some(frame => frame.includes('event: answer') && frame.includes('moss lantern')))
   assert.ok(initial.at(-1).includes('event: complete'))
@@ -106,8 +107,13 @@ try {
   await outsider(path + '/status', 404)
   await returned('/files/' + file.id, 204, 'DELETE')
   assert.equal((await read(0)).status, 404)
+  const result = { events: initial.length, bothSubscriberHeadersMs: firstHeadersMs,
+    bothSubscribersCompleteMs: completedMs, samples: 1 }
+  if (process.env.FILEVAULT_JOURNAL_RESULTS) {
+    await writeFile(process.env.FILEVAULT_JOURNAL_RESULTS, JSON.stringify(result, null, 2) + '\n')
+  }
   console.log('PASS A17 durable Java/Python restart replay, dual subscribers, cursor, isolation and revocation',
-    JSON.stringify({ events: initial.length, bothSubscriberHeadersMs: firstHeadersMs, samples: 1 }))
+    JSON.stringify(result))
 } finally {
   await stop(java)
   await stop(python)

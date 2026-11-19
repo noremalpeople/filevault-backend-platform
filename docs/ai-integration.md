@@ -22,7 +22,7 @@ flowchart LR
 
 Java 从所有者活跃文件校验 ID 与 SHA 范围，回环 Python 再过滤 owner 和版本。软删除后先阻断 Java 访问，后台再清理失效向量。旧会话包含失效范围时，隐藏整份历史。公开分享仅授予现有文件分享接口定义的权限。
 
-外部模型默认关闭。启用后仍需请求明确同意，并在发送之前再次询问 Java。外部提供方可能保存用户问题与检索片段。Chrome 实测为本地检索模式。A11 加入授权 SSE 事件、回放和协作取消，外部 LLM 生成与 Token 流待验证。 [SSE 契约与验收](a11-sse.md)
+外部模型默认关闭。启用后仍需请求明确同意，并在发送之前再次询问 Java。外部提供方可能保存用户问题与检索片段。Chrome 实测为本地检索模式。真实外部 LLM 生成与 Token 流待验证。 [当前 SSE 回放与协作取消](a17-journal.md)
 
 ## 验收和截图
 
@@ -33,3 +33,5 @@ Chrome 使用合成账号和文件验证索引、问答、真实引用、比较�
 文件所有者可以从界面显式重建已完成的索引，例如更换分块配置后。它复用原任务 ID。Chroma 用当前索引版本选择 collection 和分块 ID。旧配置的历史 collection 需要单独管理。
 
 A9 将本地搜索候选和开放式问答的证据分开。LangGraph 回读实际引用后用局部 E5 与词面信号筛查，证据不足时界面显示拒答且无来源列表。对 24 题独立合成留出集，正确拒答由 0/11 增到 2/11，误拒由 0/13 增到 1/13，Recall@5 保持 92.31%。软删除和跨用户限制沿用现有权限校验。完整数据在独立 DocPilot 仓库的 `docs/evaluation.md` 和 `evaluation/a9-test-results.json`。 [A9 执行结果](tests.md#a9-最终回归)
+
+双进程持久化重启验证使用 `.\scripts\start-filevault-ai.ps1 -SkipBuild -VerifyJournal`，它使用合成文件和独立临时 DocPilot 数据。`RUN_INTERRUPTED` 时先刷新会话，再在界面显示待恢复任务时使用显式恢复。`STREAM_EXPIRED` 时可尝试读取已完成历史。 [最新验收与已知限制](a20-delivery.md)

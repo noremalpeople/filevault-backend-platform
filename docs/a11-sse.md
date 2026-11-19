@@ -1,5 +1,7 @@
 # A11 流式文档会话
 
+本文保留 A11 回环事件的历史协议与验收。当前浏览器协议、MySQL 日志和重启恢复见 [A17 持久化 SSE](a17-journal.md)。
+
 浏览器仍只连接 FileVault。Java 使用现有 Session 与 CSRF 验证，并将内部回环 NDJSON 事件转为 SSE。Python 的定序事件来自实际 LangGraph 工具。返回正文和原文引用前，Java 再查当前会话归属、文档 SHA-256 和软删除状态。
 
 | 接口 | 行为 |

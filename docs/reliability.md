@@ -61,3 +61,5 @@ F6 增加独立的 `storage_audit_jobs` 表。默认每 30 秒轮询，在每小
 - Windows 启动脚本退出后恢复原进程环境，移除本来不存在的变量。可在同一 PowerShell 会话再次启动验收。
 
 Node fetch 从开始请求到收到首条完整 Java SSE 事件为 77.55 ms，仅 1 次，包含本机 HTTP、授权和测试代理，模型已预热。并发检索延迟、CPU、内存和工具时间详见独立 DocPilot 的 `docs/a12-reliability.md`。 [首事件与故障原始数据](a12-sse-result.json)
+
+后续 A17 持久化替换 Java 的 SSE 回放来源。A20 在相同故障验收基础上另验证双服务一起重启后的结果读取，旧记录保留供复查。 [重启、权限和容量边界](a20-delivery.md) · [新一轮故障数据](a20-sse-result.json)

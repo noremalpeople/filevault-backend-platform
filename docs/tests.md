@@ -117,3 +117,7 @@ $env:FILEVAULT_IT = 'true'
 | `scripts/start-filevault-ai.ps1 -SkipBuild -VerifyRestart`，`FILEVAULT_VERIFY_FAULTS=true` | 隔离 JDBC 恢复，Java 重启与未完成任务恢复，真实 MCP 与 SSE 权限边界通过 |
 
 故障测试环境仍连接本机真实 MySQL。驱动故障只中断测试 JVM 的独立环回代理连接。另一个环回代理暂扣 Python 的真实回答帧，软删除成功后释放，验证 Java 在正文转发前拒绝来源权限已失效的回答。 [故障细节与测量](reliability.md#a12-双服务故障验收)
+
+## A13–A20 最终回归
+
+本机 Java 44 项、DocPilot Python 64 项与 Vue 9 项均通过，失败及跳过均为 0。后端构建使用真实 MySQL 和 Flyway V9，Vue 通过类型检查及生产构建，Ruff 和两条系统 Chrome 流程通过。独立双进程重启测试确认 16 条事件回放顺序与单轮幂等。 [命令、环境和边界](a20-delivery.md)

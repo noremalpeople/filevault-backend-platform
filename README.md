@@ -56,7 +56,7 @@ Pop-Location
 
 完整后端验收包含真实 MySQL 集成测试。环境变量与命令见 [测试文档](docs/tests.md)。
 
-本机全量验收通过 42 项后端测试、6 项前端测试及 Chrome 流程。GitHub Actions 流程定义覆盖 Java 21 的无库构建和单元测试，以及 Node 24 安装、测试和生产构建。托管执行尚未验证。[CI 工作流](.github/workflows/ci.yml)
+本机全量验收通过 44 项后端测试、9 项前端测试、DocPilot 64 项测试及两条 Chrome 流程。GitHub Actions 流程定义覆盖 Java 21 的无库构建和单元测试，以及 Node 24 安装、测试和生产构建。托管执行尚未验证。[本机验收](docs/a20-delivery.md) · [CI 工作流](.github/workflows/ci.yml)
 
 本机回环实测包含 190 MiB 单上传和双路 16 MiB 上传，六次下载全部通过 SHA-256 比对。[测量条件与结果](docs/benchmark.md)
 
@@ -66,7 +66,7 @@ Pop-Location
 
 将独立的 `docpilot-agent` 放在同一父目录，按 [AI 集成指南](docs/ai-integration.md) 安装并启动。关闭 AI 时可独立运行原有文件工作区。
 
-A11 提供真实工具事件和断线回放。A12 验证答复转发前重新授权、真实 MySQL 连接恢复和跨账号 MCP 拒绝。 [SSE 接口与验收](docs/a11-sse.md) · [故障验收](docs/reliability.md#a12-双服务故障验收)
+当前 SSE 使用 MySQL 保存事件和终态，从 SQLite 读取已授权的完成轮次。双服务重启后可以按游标恢复已完成任务。浏览器可直接搜索原文、查看带页码或行号的证据，并在下载时复核原件。 [SSE 持久化接口](docs/a17-journal.md) · [跨服务故障验收](docs/a20-delivery.md)
 
 ![真实 Chrome 验收的文档问答与引用](docs/ai-screenshots/03-question.png)
 
@@ -75,6 +75,8 @@ A11 提供真实工具事件和断线回放。A12 验证答复转发前重新授
 ## 已知限制
 
 文件系统和数据库各自提交，异常退出仍可能留下需要对账的文件。缓存、限流和暂存预算面向单实例。公网部署、长期负载、分布式协调和完整对象备份恢复尚未验收。
+
+AI 默认使用本地检索与确定性 LangGraph，外部 LLM 和 Token 流尚未验收，OCR 尚未实现。冻结评测仍存在跨语言误拒和复杂冲突漏判。 [结果与限制](docs/a20-delivery.md#评测结论与剩余限制)
 
 ## 开发文档
 
