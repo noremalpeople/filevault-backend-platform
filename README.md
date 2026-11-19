@@ -56,7 +56,7 @@ Pop-Location
 
 完整后端验收包含真实 MySQL 集成测试。环境变量与命令见 [测试文档](docs/tests.md)。
 
-本机全量验收通过 44 项后端测试、9 项前端测试、DocPilot 64 项测试及两条 Chrome 流程。GitHub Actions 流程定义覆盖 Java 21 的无库构建和单元测试，以及 Node 24 安装、测试和生产构建。托管执行尚未验证。[本机验收](docs/a20-delivery.md) · [CI 工作流](.github/workflows/ci.yml)
+本机全量验收通过 44 项后端测试、9 项前端测试、DocPilot 71 项测试及两条 Chrome 流程。GitHub Actions 流程定义覆盖 Java 21 的无库构建和单元测试，以及 Node 24 安装、测试和生产构建。托管执行尚未验证。[本机验收](docs/tests.md#a22-回归) · [CI 工作流](.github/workflows/ci.yml)
 
 本机回环实测包含 190 MiB 单上传和双路 16 MiB 上传，六次下载全部通过 SHA-256 比对。[测量条件与结果](docs/benchmark.md)
 
@@ -69,6 +69,8 @@ Pop-Location
 当前 SSE 使用 MySQL 保存事件和终态，从 SQLite 读取已授权的完成轮次。双服务重启后可以按游标恢复已完成任务。浏览器可直接搜索原文、查看带页码或行号的证据，并在下载时复核原件。 [SSE 持久化接口](docs/a17-journal.md) · [跨服务故障验收](docs/a20-delivery.md)
 
 A21 新增真实执行中崩溃验收。Java 重启可以接回尚在运行的 Python 流。Python 重启后，可从已保存的 SQLite 检查点显式恢复原请求。 [故障注入结果与复现](docs/a21-in-flight.md)
+
+A22 补测了 SQLite 首次写入之前及已提交回答、尚未发布时的崩溃窗口。同 ID 重送沿用已保存终态，双服务重启能只读补回已提交结果。 [检查点边界与实测](docs/a22-checkpoint-windows.md)
 
 ![真实 Chrome 验收的文档问答与引用](docs/ai-screenshots/03-question.png)
 

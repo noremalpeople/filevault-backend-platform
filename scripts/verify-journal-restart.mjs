@@ -11,21 +11,23 @@ const base = new URL(process.env.FILEVAULT_AI_TEST_URL)
 const upstream = new URL(process.env.FILEVAULT_AI_URL)
 assert.equal(base.hostname, '127.0.0.1')
 assert.equal(upstream.hostname, '127.0.0.1')
-assert.ok(process.argv.length === 2 || process.argv.length === 3 && process.argv[2] === '--in-flight',
-  'Expected no argument or --in-flight')
+const mode = process.argv[2]
+assert.ok(process.argv.length <= 3 && [undefined, '--in-flight', '--checkpoint-windows'].includes(mode),
+  'Expected no argument, --in-flight, or --checkpoint-windows')
 const storage = await mkdtemp(resolve('.local', 'a17-docpilot-'))
-const inFlight = process.argv.includes('--in-flight')
 const javaGate = resolve(storage, 'java-gate')
 const pythonGate = resolve(storage, 'python-gate')
+const beforeGate = resolve(storage, 'before-checkpoint')
 let java, python
 
-async function bootPython(gate) {
+async function bootPython(gate, gateMode = 'verify') {
   const args = gate ? [resolve('scripts/hold-docpilot-checkpoint.py'), upstream.port]
     : ['-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', upstream.port, '--no-access-log']
   python = spawn(process.env.FILEVAULT_AI_TEST_PYTHON, args,
     { cwd: process.env.FILEVAULT_AI_TEST_DOCPILOT, windowsHide: true, stdio: 'ignore',
       env: { ...process.env, DOCPILOT_DATA_DIR: storage, DOCPILOT_EXTERNAL_ENABLED: 'false',
-        ...(gate ? { PYTHONPATH: process.env.FILEVAULT_AI_TEST_DOCPILOT, FILEVAULT_TEST_CHECKPOINT_GATE: gate } : {}) } })
+        ...(gate ? { PYTHONPATH: process.env.FILEVAULT_AI_TEST_DOCPILOT, FILEVAULT_TEST_CHECKPOINT_GATE: gate,
+          FILEVAULT_TEST_CHECKPOINT_MODE: gateMode } : {}) } })
   await health(new URL('/health/ready', upstream), python)
 }
 
@@ -36,8 +38,8 @@ async function bootJava() {
   await health(new URL('/actuator/health', base), java)
 }
 
-async function boot(gate) {
-  await bootPython(gate)
+async function boot(gate, gateMode) {
+  await bootPython(gate, gateMode)
   await bootJava()
 }
 
@@ -79,6 +81,98 @@ async function until(probe, message) {
     await setTimeout(125)
   }
   throw new Error(message)
+}
+
+const exists = file => access(file).then(() => true, () => false)
+
+async function verifyCheckpointWindows(credentials, signedIn, initialCookie, file) {
+  let owner = signedIn
+  let cookie = initialCookie
+  const thread = await owner('/ai/conversations', 201, 'POST', { fileIds: [file.id] })
+  const history = () => owner('/ai/conversations/' + thread.id, 200)
+  const path = runId => '/ai/stream/' + thread.id + '/' + runId
+  const status = runId => owner(path(runId) + '/status', 200)
+  const timed = () => AbortSignal.timeout(30000)
+  async function submit(requestId, options = {}) {
+    const csrf = await owner('/auth/csrf', 200)
+    return fetch(requests('/ai/stream/chat'), { method: 'POST', signal: timed(),
+      headers: { Cookie: cookie, 'Content-Type': 'application/json', [csrf.headerName]: csrf.token },
+      body: JSON.stringify({ threadId: thread.id, requestId, query: 'What is the specimen task fallback code?',
+        externalConsent: false, resume: false, ...options }) })
+  }
+  async function subscribe(runId, cursor = 0) {
+    return fetch(requests(path(runId) + '?after=' + cursor), { headers: { Cookie: cookie }, signal: timed() })
+  }
+  async function responseText(response) {
+    const text = await response.text()
+    assert.equal(response.status, 200, response.ok ? '' : text.slice(0, 240))
+    return text
+  }
+  const terminal = text => frames(text).map(frame => frame.match(/\nevent: (\w+)/)[1])
+  const requestBeforeCrash = randomUUID()
+  const firstTurnStream = await responseText(await submit(requestBeforeCrash))
+  assert.ok(firstTurnStream.includes(proof) && firstTurnStream.includes('event: complete'))
+  const firstHistory = await history()
+  assert.deepEqual(firstHistory.turns.map(turn => turn.requestId), [requestBeforeCrash])
+
+  const unwritten = randomUUID()
+  await writeFile(beforeGate + '.armed', '')
+  const firstInterrupted = submit(unwritten).then(responseText).then(text => ({ text }), error => ({ error }))
+  await until(() => exists(beforeGate + '.ready'), 'DocPilot did not reach SQLite before-write gate')
+  assert.deepEqual(await history(), firstHistory)
+  const beforeStatus = await status(unwritten)
+  assert.equal(beforeStatus.status, 'ACTIVE')
+  assert.ok(beforeStatus.lastSequence <= 2, 'No tools may start before the first checkpoint is durable')
+  await stop(python, 'SIGKILL')
+  const dropped = await firstInterrupted
+  if (dropped.error) throw dropped.error
+  assert.ok(dropped.text.includes('RUN_INTERRUPTED') && !dropped.text.includes('event: tool_started'))
+  assert.equal((await status(unwritten)).status, 'FAILED')
+
+  const afterGate = resolve(storage, 'after-checkpoint')
+  await bootPython(afterGate, 'after-write')
+  assert.deepEqual(await history(), firstHistory)
+  assert.deepEqual(frames(await responseText(await subscribe(requestBeforeCrash))), frames(firstTurnStream))
+  const duplicate = await responseText(await submit(unwritten))
+  assert.ok(duplicate.includes('RUN_INTERRUPTED') && !duplicate.includes('event: tool_started'))
+  assert.deepEqual(await history(), firstHistory)
+
+  const written = randomUUID()
+  await writeFile(afterGate + '.armed', '')
+  const unfinishedPublication = submit(written).then(responseText).then(text => ({ text }), error => ({ error }))
+  await until(() => exists(afterGate + '.ready'), 'DocPilot did not reach the post-commit, pre-publication gate')
+  const beforeBoth = await history()
+  assert.deepEqual(beforeBoth.turns.map(turn => turn.requestId), [requestBeforeCrash, written])
+  assert.equal(beforeBoth.pendingRequestId, null)
+  const crashStatus = await status(written)
+  assert.equal(crashStatus.status, 'ACTIVE')
+  assert.ok(crashStatus.lastSequence > 2)
+  await Promise.all([stop(java, 'SIGKILL'), stop(python, 'SIGKILL')])
+  const lost = await unfinishedPublication
+  assert.ok(lost.error || !lost.text.includes('event: answer'), 'Answer must not have reached Java before the crash')
+
+  const watch = resolve(storage, 'recovery-watch')
+  await boot(watch, 'watch')
+  owner = await account({ ...credentials, returning: true }, value => { cookie = 'JSESSIONID=' + value })
+  const outsider = await account()
+  await outsider(path(written) + '/status', 404)
+  const restored = await responseText(await subscribe(written, crashStatus.lastSequence))
+  assert.deepEqual(terminal(restored).slice(-2), ['answer', 'complete'])
+  assert.ok(restored.includes(proof))
+  assert.deepEqual(frames(await responseText(await subscribe(written, crashStatus.lastSequence))), frames(restored))
+  assert.deepEqual(frames(await responseText(await submit(written))), frames(await responseText(await subscribe(written))))
+  assert.deepEqual(await history(), beforeBoth)
+  assert.deepEqual(frames(await responseText(await subscribe(requestBeforeCrash))), frames(firstTurnStream))
+  assert.ok(!await exists(watch + '.invoked'), 'Read-only recovery must not call Agent.run')
+  await owner('/files/' + file.id, 204, 'DELETE')
+  assert.equal((await subscribe(written)).status, 404)
+  await publishResult('PASS checkpoint write boundary and simultaneous process crash', {
+    beforeFirstWrite: { cursorAtCrash: beforeStatus.lastSequence, terminal: 'RUN_INTERRUPTED',
+      duplicateExecutedTools: false, preservedTurns: firstHistory.turns.length },
+    simultaneousAfterCommit: { cursorAtCrash: crashStatus.lastSequence, restoredEvents: terminal(restored),
+      preservedTurns: beforeBoth.turns.length, calledAgentRunAfterRestart: false },
+    crossOwnerDenied: true, deletedSourceDenied: true,
+  })
 }
 
 async function verifyInterrupted(credentials, signedIn, currentCookie, file) {
@@ -220,7 +314,8 @@ async function verifyCompleted(credentials, owner, initialCookie, file) {
 }
 
 try {
-  await boot(inFlight ? javaGate : undefined)
+  if (mode === '--checkpoint-windows') await boot(beforeGate, 'before-write')
+  else await boot(mode === '--in-flight' ? javaGate : undefined)
   const credentials = { username: 'a17_' + randomUUID().replaceAll('-', '').slice(0, 12), password: randomUUID() }
   let cookie
   const owner = await account(credentials, value => { cookie = 'JSESSIONID=' + value })
@@ -234,7 +329,9 @@ try {
     state = await owner('/ai/index-jobs/' + job.id, 200)
   }
   assert.equal(state.state, 'SUCCEEDED')
-  if (inFlight) {
+  if (mode === '--checkpoint-windows') {
+    await verifyCheckpointWindows(credentials, owner, cookie, file)
+  } else if (mode === '--in-flight') {
     await verifyInterrupted(credentials, owner, cookie, file)
   } else {
     await verifyCompleted(credentials, owner, cookie, file)

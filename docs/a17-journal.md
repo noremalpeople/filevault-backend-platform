@@ -41,3 +41,5 @@ sequenceDiagram
 A20 再次运行同一验收，两个订阅响应头全部到达耗时 195.14 ms，两端都读取完整事件流为 204.71 ms。另一次 SSE 故障验收从 POST 到首条完整事件 226.69 ms。每项样本数均为 1，本机模型已加载，非生产容量数据。 [双订阅和重启原始计时](a20-journal-timing.json) · [首事件与故障记录](a20-sse-result.json)
 
 A21 补测在检查点已保存、答案尚未完成时分别强制终止 Java 和 Python。 [执行中崩溃恢复步骤与原始结果](a21-in-flight.md)
+
+A22 在 SQLite 检查点首写前终止 Python，并在完成记录已提交、回答尚未发布时同时终止两进程。 [两种写入窗口的复现及结果](a22-checkpoint-windows.md)

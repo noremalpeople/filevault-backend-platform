@@ -129,3 +129,11 @@ Windows 上执行 Maven Wrapper `clean verify`，真实 MySQL 模式通过 44 �
 启动本机 Java 与 DocPilot 后，使用系统 Chrome 执行 `npm.cmd run test:browser` 和 `node tests/ai-browser.mjs`，文件工作区与 AI 工作区均通过。新增实测一问中查英、一问英查中，两轮均通过真实 SSE 返回对应文件和原文。 [浏览器测试](../frontend/tests/ai-browser.mjs)
 
 `scripts/start-filevault-ai.ps1 -SkipBuild -VerifyInFlight` 分别强制终止处于运行状态的 Java 和 Python。实测 Java 从第 8 条事件续接，Python 重启后能从已保存的检查点显式恢复，均保留唯一完成轮次。 [执行中崩溃与恢复](a21-in-flight.md)
+
+## A22 回归
+
+本机 Maven `clean verify` 使用真实 MySQL，44 项通过，失败、错误和跳过均为 0。DocPilot Ruff 和 pytest 通过，71 项无跳过。Vue 测试 9 项通过，生产构建成功。
+
+`scripts/start-filevault-ai.ps1 -SkipBuild -VerifyCheckpointWindows` 验证 SQLite 首写前同 ID 重送无工具运行、已提交后双进程崩溃复原两轮，以及恢复后未调用 `Agent.run`。 [故障边界、权限和原始结果](a22-checkpoint-windows.md)
+
+两个崩溃窗口复跑的原始结果一致。既有 `-VerifyInFlight` 继续通过。系统 Chrome 真实运行了文件管理与 AI 工作区两条流程，包含双向问答、原文引用和流回放。

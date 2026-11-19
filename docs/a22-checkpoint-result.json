@@ -1,0 +1,19 @@
+{
+  "beforeFirstWrite": {
+    "cursorAtCrash": 2,
+    "terminal": "RUN_INTERRUPTED",
+    "duplicateExecutedTools": false,
+    "preservedTurns": 1
+  },
+  "simultaneousAfterCommit": {
+    "cursorAtCrash": 14,
+    "restoredEvents": [
+      "answer",
+      "complete"
+    ],
+    "preservedTurns": 2,
+    "calledAgentRunAfterRestart": false
+  },
+  "crossOwnerDenied": true,
+  "deletedSourceDenied": true
+}
