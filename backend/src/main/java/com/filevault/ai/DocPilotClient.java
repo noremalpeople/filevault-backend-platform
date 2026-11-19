@@ -1,6 +1,8 @@
 package com.filevault.ai;
 
 import com.filevault.common.ApiException;
+import java.io.InputStream;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -52,6 +54,36 @@ class DocPilotClient {
     JsonNode post(String route, Object payload) {
         return send(route, "POST", HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(payload)),
                 Map.of("Content-Type", "application/json"));
+    }
+
+    InputStream openStream(String route, Object payload) {
+        var request = HttpRequest.newBuilder(base.resolve(route)).timeout(timeout)
+                .header("X-DocPilot-Key", key).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(payload)));
+        try {
+            var result = http.send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
+            if (result.statusCode() == 200 && result.headers().firstValue("Content-Type")
+                    .orElse("").startsWith("application/x-ndjson")) {
+                return result.body();
+            }
+            try (var body = result.body()) {
+                if (result.statusCode() == 404 || result.statusCode() == 409 || result.statusCode() == 429) {
+                    var failure = json.readTree(body.readNBytes(4096)).path("code").asText();
+                    if (failure.matches("[A-Z_]{3,48}")) {
+                        throw new ApiException(HttpStatus.valueOf(result.statusCode()), failure,
+                                "DocPilot rejected the stream request.");
+                    }
+                }
+            }
+            throw unavailable();
+        } catch (java.net.http.HttpTimeoutException expired) {
+            throw new ApiException(HttpStatus.GATEWAY_TIMEOUT, "AI_TIMEOUT", "DocPilot took too long to respond.");
+        } catch (IOException | tools.jackson.core.JacksonException invalidResponse) {
+            throw unavailable();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw unavailable();
+        }
     }
 
     JsonNode send(String route, String method, HttpRequest.BodyPublisher body, Map<String,String> headers) {

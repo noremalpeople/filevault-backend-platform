@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api, ApiError, json } from './api'
+import { readAiStream, StreamDisconnected, type AiFrame } from './aiStream'
 
 type Job = { id: string; state: string; attempts: number; error?: string; chunks?: number; indexVersion?: string }
 type Document = { fileId: string; name: string; size: number; supported: boolean; job: Job | null }
 type Citation = { chunkId: string; fileId: string; fileName: string; text: string; page: number; lineStart: number; lineEnd: number; score: number | null }
 type Turn = { requestId: string; question: string; answer: string; mode: 'retrieval' | 'model'; kind: string;
-  evidenceStatus?: 'INSUFFICIENT' | 'SCREENED' | 'EXCERPTS';
+  evidenceStatus?: 'INSUFFICIENT' | 'SUPPORTED' | 'CONFLICTING' | 'SCREENED' | 'EXCERPTS';
   evidence: Citation[]; tools: { tool: string; durationMs: number }[] }
 type History = { turns: Turn[]; progress: string; pendingRequestId: string | null }
-type Thread = { id: string; createdAt: string }
+type Thread = { id: string; createdAt: string; title: string }
 
 const props = defineProps<{ username: string }>()
 const labels: Record<string, string> = {
@@ -24,6 +25,9 @@ const failures: Record<string, string> = {
   INDEX_REQUIRED: '文档尚未完成索引，或索引版本已失效。',
   AI_RESOURCE_NOT_FOUND: '文档或会话已删除，或当前账号无权访问。',
   TURN_IN_PROGRESS: '上一次任务未完成，请刷新状态后恢复。',
+  TURN_CANCELLED: '任务已取消。可以恢复上一次任务。',
+  TURN_TIMEOUT: '任务执行超时，可恢复上一次任务。',
+  STREAM_NOT_FOUND: '事件已过期或服务重启，请刷新会话后恢复任务。',
 }
 const docs = ref<Document[]>([])
 const historyList = ref<Thread[]>([])
@@ -38,6 +42,9 @@ const allowExternal = ref(false)
 const externalConsent = ref(false)
 const kind = ref<'chat' | 'summarize' | 'compare'>('chat')
 const page = ref(0)
+const threadPage = ref(0)
+const progress = ref('')
+const active = ref('')
 const indexed = computed(() => docs.value.filter(item => item.job?.state === 'SUCCEEDED').length)
 let poll: ReturnType<typeof setInterval> | undefined
 let abort: AbortController | undefined
@@ -63,8 +70,9 @@ async function loadHistory(id: string) {
   if (thread.value === id && alive) history.value = result
 }
 
-async function loadThreads() {
-  historyList.value = await api<Thread[]>('/ai/conversations')
+async function loadThreads(index = 0) {
+  historyList.value = await api<Thread[]>('/ai/conversations?page=' + index)
+  threadPage.value = index
 }
 
 async function openThread(id: string) {
@@ -96,31 +104,75 @@ async function send(resume = false) {
   if (busy.value || (!resume && kind.value === 'chat' && !question.value.trim())) return
   busy.value = true
   error.value = ''
-  abort = new AbortController()
+  const requestAbort = new AbortController()
+  abort = requestAbort
+  const prompt = resume ? '恢复任务' : question.value.trim() || (kind.value === 'compare' ? '对比已选文档' : '摘要已选文档')
   try {
     if (!thread.value) {
       const required = kind.value === 'compare' ? 2 : kind.value === 'summarize' ? 1 : 0
       if (required && selected.value.length !== required) throw new Error('请选择 ' + required + ' 份可检索的文档。')
-      const opened = await api<{ id: string }>('/ai/conversations', json('POST', { fileIds: selected.value }))
+      const opened = await api<{ id: string }>('/ai/conversations',
+        json('POST', { fileIds: selected.value, title: prompt.slice(0, 100) }))
       await openThread(opened.id)
       await loadThreads()
     }
     const requestId = resume ? history.value.pendingRequestId : crypto.randomUUID()
     if (!requestId) return
-    const prompt = resume ? '恢复任务' : question.value.trim() || (kind.value === 'compare' ? '对比已选文档' : '摘要已选文档')
-    await api<Turn>('/ai/' + kind.value, {
-      ...json('POST', { threadId: thread.value, requestId, query: prompt, resume, externalConsent: externalConsent.value }),
-      signal: abort.signal,
-    })
+    const id = thread.value
+    active.value = '/ai/stream/' + id + '/' + requestId
+    let after = 0
+    const onFrame = ({ id: eventId, event, data }: AiFrame) => {
+      if (eventId && eventId <= after) return
+      if (eventId) after = eventId
+      switch (event) {
+        case 'queued': progress.value = '等待执行'; break
+        case 'started': progress.value = '执行中'; break
+        case 'retrieval_started': progress.value = '检索中'; break
+        case 'retrieval_finished': progress.value = '检索完成'; break
+        case 'evidence_check': progress.value = '验证证据中'; break
+        case 'composing': progress.value = '整理回答中'; break
+        case 'answer': {
+          const turn = data as Turn
+          if (!history.value.turns.some(item => item.requestId === turn.requestId)) history.value.turns.push(turn)
+          break
+        }
+        case 'complete': progress.value = '已完成'; break
+        case 'error': throw new ApiError(409, '任务执行失败。', (data as { code: string }).code)
+      }
+    }
+    try {
+      await readAiStream('/ai/stream/' + kind.value, {
+        ...json('POST', { threadId: id, requestId, query: prompt, resume, externalConsent: externalConsent.value }),
+        signal: requestAbort.signal,
+      }, onFrame)
+    } catch (failure) {
+      if (requestAbort.signal.aborted || !(failure instanceof TypeError || failure instanceof StreamDisconnected)) throw failure
+      progress.value = '正在恢复事件连接'
+      await readAiStream(active.value + '?after=' + after, { signal: requestAbort.signal }, onFrame)
+    }
     question.value = ''
-    await loadHistory(thread.value)
+    await loadHistory(id)
   } catch (failure) {
-    error.value = abort.signal.aborted ? '已停止等待。服务端可能仍在处理，可刷新会话查看状态。' : describe(failure)
-    if (thread.value) await loadHistory(thread.value).catch(() => {})
+    if (alive && !requestAbort.signal.aborted) {
+      error.value = describe(failure)
+      if (thread.value) await loadHistory(thread.value).catch(() => {
+        history.value = { turns: [], progress: 'WAITING', pendingRequestId: null }
+      })
+    }
   } finally {
     busy.value = false
     abort = undefined
+    active.value = ''
+    progress.value = ''
   }
+}
+
+async function cancelTurn() {
+  if (!active.value) return
+  try {
+    await api(active.value, { method: 'DELETE' })
+    if (busy.value) progress.value = '正在取消'
+  } catch (failure) { error.value = describe(failure) }
 }
 
 async function deleteThread() {
@@ -141,7 +193,6 @@ async function tick() {
   polling = true
   try {
     if (docs.value.some(d => d.job && ['PENDING', 'RUNNING'].includes(d.job.state))) await loadDocs()
-    if ((busy.value || history.value.pendingRequestId) && thread.value) await loadHistory(thread.value)
   } catch {
     // The next refresh can recover once the two local services become available again.
   } finally { polling = false }
@@ -202,26 +253,33 @@ onUnmounted(() => {
         <div class="ai-head"><h2>文档助手</h2><button type="button" :disabled="busy" @click="newThread">新会话</button></div>
         <p v-if="!allowExternal" class="muted">本地检索模式 · 展示证据和来源，模型生成未启用。</p>
         <p v-if="thread" class="muted">当前会话使用创建时选择的文档。要更换范围，请新建会话。</p>
-        <details v-if="historyList.length">
+        <details v-if="historyList.length || threadPage">
           <summary>历史会话（{{ historyList.length }}）</summary>
           <ul class="ai-list">
             <li v-for="item in historyList" :key="item.id">
-              <button type="button" class="quiet" :disabled="busy" @click="openThread(item.id)">{{ item.createdAt }} · {{ item.id.slice(0, 8) }}</button>
+              <button type="button" class="quiet" :disabled="busy" @click="openThread(item.id)">{{ item.title }} · {{ item.createdAt }}</button>
             </li>
           </ul>
+          <div class="actions">
+            <button type="button" :disabled="busy || !threadPage" @click="loadThreads(threadPage - 1).catch(e => error = describe(e))">较新会话</button>
+            <button type="button" :disabled="busy || historyList.length < 30" @click="loadThreads(threadPage + 1).catch(e => error = describe(e))">更早会话</button>
+          </div>
         </details>
         <article v-for="turn in history.turns" :key="turn.requestId" class="ai-turn">
           <strong>{{ turn.question }}</strong>
-          <p class="muted">{{ turn.kind === 'question' && turn.evidenceStatus === 'INSUFFICIENT'
-            ? '授权文档证据不足' : turn.mode === 'model' ? '模型回答' : '本地检索结果' }}</p>
+          <p class="muted">{{ turn.evidenceStatus === 'CONFLICTING' ? '来源存在冲突'
+            : turn.kind === 'question' && turn.evidenceStatus === 'INSUFFICIENT'
+              ? '授权文档证据不足' : turn.mode === 'model' ? '模型回答' : '本地检索结果' }}</p>
           <p class="ai-answer">{{ turn.answer }}</p>
-          <h3 v-if="turn.evidence.length">来源引用</h3>
-          <ol class="ai-sources">
-            <li v-for="citation in turn.evidence" :key="citation.chunkId">
-              <strong>{{ citation.fileName }}</strong> · {{ sourceLocation(citation) }}
-              <blockquote>{{ citation.text }}</blockquote>
-            </li>
-          </ol>
+          <details v-if="turn.evidence.length" open>
+            <summary>来源引用</summary>
+            <ol class="ai-sources">
+              <li v-for="citation in turn.evidence" :key="citation.chunkId">
+                <a :href="'/api/v1/files/' + encodeURIComponent(citation.fileId) + '/download'">{{ citation.fileName }}</a> · {{ sourceLocation(citation) }}
+                <blockquote>{{ citation.text }}</blockquote>
+              </li>
+            </ol>
+          </details>
           <details>
             <summary>执行步骤</summary>
             <ul><li v-for="tool in turn.tools" :key="tool.tool">{{ tool.tool }} · {{ tool.durationMs }} ms</li></ul>
@@ -237,10 +295,10 @@ onUnmounted(() => {
           <label v-if="allowExternal" class="ai-document"><input v-model="externalConsent" type="checkbox" :disabled="busy" />
             同意本次将问题和授权文档片段发送给配置的模型服务
           </label>
-          <p role="status" class="muted">{{ labels[history.progress] ?? history.progress }}</p>
+          <p role="status" class="muted">{{ progress || (labels[history.progress] ?? history.progress) }}</p>
           <div class="actions">
             <button class="primary" type="submit" :disabled="busy || (kind === 'chat' && !question.trim())">执行任务</button>
-            <button v-if="busy" type="button" @click="abort?.abort()">停止等待</button>
+            <button v-if="busy" type="button" :disabled="!active" @click="cancelTurn">取消任务</button>
             <button v-if="history.pendingRequestId && !busy" type="button" @click="send(true)">恢复上一次任务</button>
             <button v-if="thread && !busy" type="button" @click="openThread(thread)">刷新会话</button>
             <button v-if="thread && !busy" type="button" class="quiet" @click="deleteThread">删除会话</button>

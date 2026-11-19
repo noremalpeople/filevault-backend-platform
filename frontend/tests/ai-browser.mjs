@@ -60,8 +60,19 @@ try {
   await page.getByText('执行步骤', { exact: true }).click()
   await page.getByText('search_documents', { exact: false }).waitFor()
   await save('03-question')
+  const streamRoute = '**/api/v1/ai/stream/chat'
+  await page.route(streamRoute, async route => {
+    const upstream = await route.fetch()
+    const events = (await upstream.text()).split('\n\n').filter(Boolean)
+    assert.ok(events.some(event => event.includes('event: evidence_check')))
+    assert.ok(events.some(event => event.includes('event: complete')))
+    // Deliver a genuine prefix only. The UI must recover via GET, without submitting another turn.
+    await route.fulfill({ status: 200, contentType: 'text/event-stream', body: events.slice(0, 4).join('\n\n') + '\n\n' })
+  }, { times: 1 })
+  const replay = page.waitForRequest(request => request.method() === 'GET' && /\/ai\/stream\/.*\?after=[1-9]/.test(request.url()))
   await page.getByLabel('问题或关注点').fill('And what port is it?')
   await page.getByRole('button', { name: '执行任务' }).click()
+  await replay
   await page.getByText('And what port is it?', { exact: true }).waitFor()
   await page.reload()
   await page.getByText('And what port is it?', { exact: true }).waitFor()
@@ -92,5 +103,5 @@ try {
   await page.getByRole('link', { name: 'AI 知识库' }).click()
   await page.getByRole('alert').filter({ hasText: '已删除，或当前账号无权访问' }).waitFor()
   assert.equal(await page.locator('.ai-turn').count(), 0)
-  console.log('PASS A9 real Chrome: upload, index and rebuild, citations, refusal, summary, compare, reload, deletion')
+  console.log('PASS A11 real Chrome: upstream SSE prefix, browser replay without repost, citations, refusal, summary, compare, reload, deletion')
 } finally { await browser.close() }

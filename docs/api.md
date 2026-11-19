@@ -64,4 +64,4 @@ AI 入口需要启用 FileVault 与 DocPilot。API 使用现有 Session、CSRF �
 
 索引停滞或失败可读取任务状态。DocPilot 不可用返回 `503 AI_UNAVAILABLE`。向量存在但 FileVault 文件已软删除时，AI 接口拒绝访问。
 
-A9 的新问答轮次返回 `evidenceStatus`。 `INSUFFICIENT` 表示筛查后无可用证据，引用列表为空。 `SCREENED` 表示通过本地句段筛查，引用仍供用户核对。摘要和比较中的 `EXCERPTS` 表示文档摘录。早期历史轮次可缺少该字段。直接检索接口继续返回相似候选。
+A10 问答返回 `evidenceStatus`。 `SUPPORTED` 提供通过本地筛查的原文，`INSUFFICIENT` 表示空证据，`CONFLICTING` 保留互相冲突的来源，`EXCERPTS` 用于摘要、比较摘录。A9 历史可能返回 `SCREENED`。直接检索继续返回相似候选。 [流式会话 API](a11-sse.md)

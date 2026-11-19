@@ -32,7 +32,7 @@ let csrf: { headerName: string; token: string } | undefined
 
 export function clearCsrf() { csrf = undefined }
 
-export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function request(path: string, options: RequestInit = {}): Promise<Response> {
   const method = options.method ?? 'GET'
   const headers = new Headers(options.headers)
   if (method !== 'GET') {
@@ -44,6 +44,11 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     const error = await response.json().catch(() => undefined) as { message?: string; code?: string } | undefined
     throw new ApiError(response.status, error?.message ?? '请求失败，请重试。', error?.code)
   }
+  return response
+}
+
+export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const response = await request(path, options)
   return response.status === 204 ? undefined as T : await response.json() as T
 }
 

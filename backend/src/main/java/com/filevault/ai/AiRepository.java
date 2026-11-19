@@ -15,7 +15,7 @@ class AiRepository {
     record IndexJob(String id, long owner, String fileId, String version, String state,
                     int attempts, String error, Integer chunks, String indexVersion) { }
     record Ref(String fileId, String version) { }
-    record Conversation(String id, String scope, String createdAt) { }
+    record Conversation(String id, String scope, String createdAt, String title) { }
 
     private static final String COLUMNS = """
             id, owner_id AS owner, file_id AS fileId, version, state,
@@ -107,22 +107,23 @@ class AiRepository {
                 """).params(retry,id).update();
     }
 
-    void createConversation(String id, long owner, String scope) {
-        db.sql("INSERT INTO ai_conversations(id,owner_id,scope) VALUES (?,?,?)").params(id,owner,scope).update();
+    void createConversation(String id, long owner, String scope, String title) {
+        db.sql("INSERT INTO ai_conversations(id,owner_id,scope,title) VALUES (?,?,?,?)")
+                .params(id,owner,scope,title).update();
     }
 
     Conversation conversation(long owner, String id) {
         return db.sql("""
-                SELECT id, scope, CAST(created_at AS CHAR) AS createdAt FROM ai_conversations
+                SELECT id, scope, CAST(created_at AS CHAR) AS createdAt, title FROM ai_conversations
                 WHERE owner_id=? AND id=? AND deleted_at IS NULL
                 """).params(owner,id).query(Conversation.class).optional().orElse(null);
     }
 
-    List<Conversation> conversations(long owner) {
+    List<Conversation> conversations(long owner, int page) {
         return db.sql("""
-                SELECT id, '[]' AS scope, CAST(created_at AS CHAR) AS createdAt FROM ai_conversations
-                WHERE owner_id=? AND deleted_at IS NULL ORDER BY created_at DESC,id DESC LIMIT 30
-                """).param(owner).query(Conversation.class).list();
+                SELECT id, '[]' AS scope, CAST(created_at AS CHAR) AS createdAt, title FROM ai_conversations
+                WHERE owner_id=? AND deleted_at IS NULL ORDER BY created_at DESC,id DESC LIMIT 30 OFFSET ?
+                """).params(owner,page * 30L).query(Conversation.class).list();
     }
 
     void deleteConversation(long owner, String id) {
