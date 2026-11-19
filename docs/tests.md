@@ -77,3 +77,11 @@ Maven 全量 42 项通过，失败、错误和跳过均为 0。新增固定窗�
 [GitHub Actions](../.github/workflows/ci.yml) 配置 Windows、Java 21 和 Node.js 24。后端以 `FILEVAULT_IT=false` 执行 Maven Wrapper，19 项无需数据库的用例通过，23 项本机 MySQL 用例按此配置排除。前端按锁文件安装，执行 6 项测试及生产构建。工作流语法与对应命令已在本机验证，GitHub 托管执行另待发布后观察。
 
 本机全量模式重新执行 42 项测试。故障注入让真实 MySQL 拒绝违反 CHECK 约束的写入，并断言新对象和逻辑记录随回滚撤销。对账测试也确认应用内巡检排除仍活跃的超龄暂存文件。
+
+## AI 集成验收
+
+Windows 本机 Maven Wrapper `clean verify` 通过 42 项，失败、错误或跳过均为 0，包含真实 MySQL。Vitest 6 项和 Vue 生产构建通过。真实 Chrome 分别执行原有文件流程和 AI 工作区脚本。后者使用合成文件验证索引、PDF 真实页引用、比较、多轮刷新恢复和删除后拒绝。由 Java 调用 Python 的 API 场景另验证四种上传格式、跨账号文件/任务/检索权限、重复索引和服务离线错误。
+
+DocPilot 使用真实 CPU 模型运行 Ruff 和 pytest（21 项）。MCP 既使用专用 HTTP 测试服务测试 stdio 协议，也用合成用户的真实 Java Session 验证完整检索路径。外部 LLM 协议和错误用测试替身，不计为真实供应商验收。详见 [Windows 与 AI 集成](ai-integration.md)。
+
+`scripts/start-filevault-ai.ps1 -SkipBuild -VerifyRestart` 验证无文本 PDF 的永久失败、同版本幂等与显式重建、跨账号拒绝读取会话及 Java 完整进程重启。重新登录后从真实 MySQL 读取已完成任务，证据逐项一致，重启前的待处理任务也能继续完成。独立 Python 重启测试在两个 Uvicorn 进程间复用同一临时数据目录，验证检索和一轮历史恢复。

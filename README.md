@@ -60,6 +60,16 @@ Pop-Location
 
 本机回环实测包含 190 MiB 单上传和双路 16 MiB 上传，六次下载全部通过 SHA-256 比对。[测量条件与结果](docs/benchmark.md)
 
+## 可选的文档 AI 工作区
+
+在保留文件上传、续传、分享和下载流程的基础上，使用独立 DocPilot Python 服务加入文档检索。Java 仍负责 Session、CSRF、所有权、当前文件版本、限流和 MySQL 任务。浏览器只访问 Java。默认使用本地多语 E5 和 Chroma，返回带真实 PDF 页码或文本行号的证据。LangGraph 和 SQLite 支持多轮会话、状态复查和恢复。
+
+将独立的 `docpilot-agent` 放在同一父目录，按 [AI 集成指南](docs/ai-integration.md) 安装并启动。关闭 AI 时可独立运行原有文件工作区。
+
+![真实 Chrome 验收的文档问答与引用](docs/ai-screenshots/03-question.png)
+
+[索引状态](docs/ai-screenshots/02-indexed.png) · [两份合成文档的证据比较](docs/ai-screenshots/04-compare.png)
+
 ## 已知限制
 
 文件系统和数据库各自提交，异常退出仍可能留下需要对账的文件。缓存、限流和暂存预算面向单实例。公网部署、长期负载、分布式协调和完整对象备份恢复尚未验收。

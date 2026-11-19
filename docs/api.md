@@ -45,3 +45,21 @@
 分享可设 1 分钟至 7 天，有效期内可重复使用。失效、撤销、未知令牌及已软删除文件的分享返回 404。响应不提供对象键、所有者信息和磁盘路径。
 
 私有和公开下载支持单个 `Range: bytes=起点-终点`。合法范围返回 206 和 `Content-Range`，不可满足范围返回 416。发送 `If-Range` 时，只有与文件强 ETag 匹配才返回片段。每次请求仍需通过文件所有者或分享有效性校验。
+## 可选 AI API
+
+AI 入口需要启用 FileVault 与 DocPilot。API 使用现有 Session、CSRF 和错误格式。详见 [集成指南](ai-integration.md)。
+
+| 方法与路径（`/api/v1/ai` 下） | 行为 |
+|---|---|
+| `GET /status` | 已登录调用 DocPilot 就绪探测 |
+| `GET /documents?page=0` | 当前所有者的可索引文件与状态 |
+| `POST /documents/{id}/index` | 以当前文件版本幂等登记任务，返回 202。用 `?rebuild=true` 重新登记已完成任务，复用同一任务 ID |
+| `GET /index-jobs/{id}` | 仅所有者读取任务状态 |
+| `POST /search` | 提交 `fileIds`、`query`、`topK`，返回真实来源和片段 |
+| `POST /conversations` | 用 `fileIds` 建立不可变的对话范围，返回 201 |
+| `GET /conversations` | 列出当前用户会话 |
+| `GET /conversations/{id}` | 读取仍获授权的会话历史 |
+| `DELETE /conversations/{id}` | 使 Java 业务会话引用失效，并尝试移除 checkpoint |
+| `POST /chat`、`/summarize`、`/compare` | 传入 `threadId`、`requestId`、`query`、`externalConsent`、`resume`。摘要一份文档，比较两份 |
+
+索引停滞或失败可读取任务状态。DocPilot 不可用返回 `503 AI_UNAVAILABLE`。向量存在但 FileVault 文件已软删除时，AI 接口拒绝访问。

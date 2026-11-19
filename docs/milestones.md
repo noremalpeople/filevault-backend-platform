@@ -23,3 +23,6 @@ F3 通过真实 MySQL 验证同一用户的相同内容复用物理对象，另�
 F4 通过 Vue 类型检查和生产构建，使用本机 Chrome、实际 Spring Boot 和原生 MySQL 验证用户操作，并记录 3 次本机分片上传实测。复现命令见 [测试](tests.md) 和 [性能记录](benchmark.md)。
 
 F5 在现有 `filevault_dev` 应用 V5 迁移，增加终止校验失败的状态和清理重试时间。验收使用独立测试目录和随机数据库样例账号。此前基准结果仍归属于 F4。
+## 可选 AI 集成
+
+在独立 `feature/ai-integration` 分支引入 DocPilot。本地完成四种真实文件的索引、LangGraph 引用与会话、MCP stdio、双进程恢复、合成语料评测以及 Chrome 验收。外部模型和托管 CI 的验证范围详见 [AI 集成与验收](ai-integration.md)。
