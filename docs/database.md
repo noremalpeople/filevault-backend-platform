@@ -22,3 +22,5 @@ GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES
 `V6__file_search_and_maintenance.sql` 增加文件名前缀索引和巡检任务表。巡检表持久化去重窗口、状态、可领取时间、租约、重试次数及脱敏结果。[查询计划](mysql-optimization.md) · [巡检约定](reliability.md)
 
 AI 分支的 V7 新增索引任务与会话范围，V8 新增会话标题，V9 新增 `ai_stream_runs` 与 `ai_stream_events`。V9 将所有者、会话与运行 ID 作为复合主键，事件按序号回放，通过含所有者的复合外键关联到对应运行。Java 另校验运行与会话的所有权。MySQL 日志保存元数据，原文与问答保留在 DocPilot 的 SQLite 检查点。 [V9 迁移](../backend/src/main/resources/db/migration/V9__ai_stream_journal.sql) · [恢复协议](a17-journal.md)
+
+V10 增加 `ai_storage_binding`，由首个成功启动的 AI 进程写入当前私有存储标识。历史索引任务继续使用已有状态、租约和领取令牌。领取和完成 SQL 另验证连接持有 MySQL 库级排他锁。 [V10 迁移](../backend/src/main/resources/db/migration/V10__ai_storage_binding.sql) · [部署绑定](ai-single-instance.md)

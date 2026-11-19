@@ -49,6 +49,8 @@ F6 增加独立的 `storage_audit_jobs` 表。默认每 30 秒轮询，在每小
 失败后按尝试次数延迟重试，默认基数为 60 秒，含首次执行在内最多尝试 3 次。进程退出留下的 RUNNING 记录在默认 900 秒租约到期后可重新领取，次数用尽的任务标记为失败。旧领取者失去领取令牌后无法覆盖新状态。对账本身只读，重复运行会保留用户文件。该设计面向 Windows 单实例。长时间扫描跨越租约时，单进程内存集合避免重新提交。多实例需要额外的心跳或领导者协调。设置 `FILEVAULT_MAINTENANCE_ENABLED=false` 停止巡检调度，设置 `FILEVAULT_UPLOAD_CLEANUP_ENABLED=false` 关闭临时分片维护。
 
 文件统计由 Spring Cache 和 Caffeine 按认证用户的数据库 ID 缓存，默认 30 秒、最多 1024 项。创建、重命名和软删除成功提交后失效。统计按逻辑文件计数和求和，上传去重及配额仍查询数据库。缓存是单实例视图，外部 SQL 修改最多等待 TTL，不能代替权限校验。
+
+AI 索引在同一库中只有持有 MySQL 命名锁的会话可运行。数据库会话丢失后，任务有权重试的条件仍是已到重试时间或租约到期，并使用新领取令牌。部署守卫同时检查私有存储身份，避免把旧队列切换到不兼容的本地目录。 [领取、故障恢复与部署限制](ai-single-instance.md)
 ## A12 双服务故障验收
 
 运行 `$env:FILEVAULT_VERIFY_FAULTS='true'` 后执行 `.\scripts\start-filevault-ai.ps1 -SkipBuild -VerifyRestart`，可在 Windows 启用本地隔离故障代理和真实服务测试。以下使用临时合成资料。

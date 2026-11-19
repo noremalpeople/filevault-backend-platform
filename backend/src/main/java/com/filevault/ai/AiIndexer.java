@@ -27,7 +27,7 @@ import org.springframework.stereotype.Component;
 @ConditionalOnProperty(name = "filevault.ai.enabled", havingValue = "true")
 class AiIndexer {
     private static final Logger LOG = LoggerFactory.getLogger(AiIndexer.class);
-    private final AiRepository jobs;
+    private final AiDeployment deployment;
     private final DocPilotClient client;
     private final FileMapper files;
     private final LocalStorage storage;
@@ -35,9 +35,9 @@ class AiIndexer {
     private final MeterRegistry meters;
     private final AtomicBoolean busy = new AtomicBoolean();
 
-    AiIndexer(AiRepository jobs, DocPilotClient client, FileMapper files, LocalStorage storage,
+    AiIndexer(AiDeployment deployment, DocPilotClient client, FileMapper files, LocalStorage storage,
               @Qualifier("docPilotIndexExecutor") ThreadPoolTaskExecutor pool, MeterRegistry meters) {
-        this.jobs = jobs;
+        this.deployment = deployment;
         this.client = client;
         this.files = files;
         this.storage = storage;
@@ -51,8 +51,10 @@ class AiIndexer {
         try {
             pool.execute(() -> {
                 try {
-                    for (var job : jobs.deleted()) invalidate(job);
-                    for (var job : jobs.due()) index(job);
+                    deployment.runBatch(jobs -> {
+                        for (var job : jobs.deleted()) invalidate(jobs,job);
+                        for (var job : jobs.due()) index(jobs,job);
+                    });
                 } catch (RuntimeException error) {
                     LOG.warn("AI index dispatcher failure: {}", error.getClass().getSimpleName());
                 } finally {
@@ -64,7 +66,7 @@ class AiIndexer {
         }
     }
 
-    private void index(AiRepository.IndexJob job) {
+    private void index(AiRepository jobs, AiRepository.IndexJob job) {
         String token = UUID.randomUUID().toString();
         if (!jobs.claim(job.id(),token)) {
             jobs.exhaust(job.id());
@@ -86,7 +88,7 @@ class AiIndexer {
                     "X-File",ref.fileId(),"X-Version",ref.version(),"X-Format",format(file)));
             var current = files.find(job.owner(),job.fileId());
             if (current == null) {
-                invalidate(job);
+                invalidate(jobs,job);
                 return;
             }
             if (!current.sha256().equals(job.version())) {
@@ -110,7 +112,7 @@ class AiIndexer {
         }
     }
 
-    private void invalidate(AiRepository.IndexJob job) {
+    private void invalidate(AiRepository jobs, AiRepository.IndexJob job) {
         try {
             client.post("/internal/invalidate",Map.of("owner",job.owner(),"refs",List.of(new AiRepository.Ref(job.fileId(),job.version()))));
             jobs.cancelDeleted(job.id(),false);

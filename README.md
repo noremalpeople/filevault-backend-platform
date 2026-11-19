@@ -56,7 +56,7 @@ Pop-Location
 
 完整后端验收包含真实 MySQL 集成测试。环境变量与命令见 [测试文档](docs/tests.md)。
 
-本机全量验收通过 44 项后端测试、9 项前端测试、DocPilot 71 项测试及两条 Chrome 流程。GitHub Actions 流程定义覆盖 Java 21 的无库构建和单元测试，以及 Node 24 安装、测试和生产构建。托管执行尚未验证。[本机验收](docs/tests.md#a22-回归) · [CI 工作流](.github/workflows/ci.yml)
+本机全量验收通过 50 项后端测试、9 项前端测试和 DocPilot 71 项测试。GitHub Actions 流程定义覆盖 Java 21 的无库构建和单元测试，以及 Node 24 安装、测试和生产构建。托管执行尚未验证。[本机验收](docs/tests.md#索引单实例部署回归) · [CI 工作流](.github/workflows/ci.yml)
 
 本机回环实测包含 190 MiB 单上传和双路 16 MiB 上传，六次下载全部通过 SHA-256 比对。[测量条件与结果](docs/benchmark.md)
 
@@ -65,6 +65,8 @@ Pop-Location
 在保留文件上传、续传、分享和下载流程的基础上，使用独立 DocPilot Python 服务加入文档检索。Java 仍负责 Session、CSRF、所有权、当前文件版本、限流和 MySQL 任务。浏览器只访问 Java。默认使用本地多语 E5 和 Chroma，返回带真实 PDF 页码或文本行号的证据。LangGraph 和 SQLite 支持多轮会话、状态复查和恢复。
 
 将独立的 `docpilot-agent` 放在同一父目录，按 [AI 集成指南](docs/ai-integration.md) 安装并启动。关闭 AI 时可独立运行原有文件工作区。
+
+AI 启动会对 MySQL 库和实际私有存储建立排他配对。Windows 本机按一库一实例运行。 [启动、升级及错误说明](docs/ai-single-instance.md)
 
 当前 SSE 使用 MySQL 保存事件和终态，从 SQLite 读取已授权的完成轮次。双服务重启后可以按游标恢复已完成任务。浏览器可直接搜索原文、查看带页码或行号的证据，并在下载时复核原件。 [SSE 持久化接口](docs/a17-journal.md) · [跨服务故障验收](docs/a20-delivery.md)
 
@@ -81,6 +83,8 @@ A22 补测了 SQLite 首次写入之前及已提交回答、尚未发布时的�
 文件系统和数据库各自提交，异常退出仍可能留下需要对账的文件。缓存、限流和暂存预算面向单实例。公网部署、长期负载、分布式协调和完整对象备份恢复尚未验收。
 
 AI 默认使用本地检索与确定性 LangGraph，外部 LLM 和 Token 流尚未验收，OCR 尚未实现。冻结评测仍存在跨语言误拒和复杂冲突漏判。 [结果与限制](docs/a20-delivery.md#评测结论与剩余限制)
+
+A22 独立冻结集的三道漏答均已召回目标原文，限制在跨语言证据判定。 [逐题诊断](docs/rag-a22-limitations.md)
 
 ## 开发文档
 

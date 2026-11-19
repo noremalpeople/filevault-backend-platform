@@ -21,10 +21,12 @@ class AiRepository {
             id, owner_id AS owner, file_id AS fileId, version, state,
             attempts, error_code AS error, chunk_count AS chunks, index_version AS indexVersion
             """;
+    private static final String OWNS_SCHEMA_LOCK = " AND IS_USED_LOCK(" + AiDeployment.LOCK_NAME_SQL
+            + ")=CONNECTION_ID() ";
 
     void enqueue(String id, long owner, Ref ref, boolean rebuild) {
         db.sql("""
-                INSERT INTO ai_index_jobs(id, owner_id, file_id, version) VALUES(?,?,?,?)
+                INSERT INTO ai_index_jobs(id, owner_id, file_id, version, ready_at) VALUES(?,?,?,?,UTC_TIMESTAMP(6))
                 ON DUPLICATE KEY UPDATE
                     attempts=IF(state='FAILED' OR (? AND state='SUCCEEDED'),0,attempts),
                     ready_at=IF(state='FAILED' OR (? AND state='SUCCEEDED'),UTC_TIMESTAMP(6),ready_at),
@@ -59,10 +61,9 @@ class AiRepository {
     List<IndexJob> due() {
         return db.sql("SELECT " + COLUMNS + """
                 FROM ai_index_jobs
-                WHERE (state='PENDING' AND ready_at<=UTC_TIMESTAMP(6))
-                  OR (state='RUNNING' AND lease_until<=UTC_TIMESTAMP(6))
-                ORDER BY ready_at,id LIMIT 3
-                """).query(IndexJob.class).list();
+                WHERE ((state='PENDING' AND ready_at<=UTC_TIMESTAMP(6))
+                  OR (state='RUNNING' AND lease_until<=UTC_TIMESTAMP(6)))
+                """ + OWNS_SCHEMA_LOCK + "ORDER BY ready_at,id LIMIT 3").query(IndexJob.class).list();
     }
 
     List<IndexJob> deleted() {
@@ -70,8 +71,7 @@ class AiRepository {
                 FROM ai_index_jobs WHERE state<>'CANCELLED' AND ready_at<=UTC_TIMESTAMP(6)
                 AND EXISTS (SELECT 1 FROM user_files f WHERE f.id=ai_index_jobs.file_id
                     AND f.owner_id=ai_index_jobs.owner_id AND f.deleted_at IS NOT NULL)
-                ORDER BY id LIMIT 3
-                """).query(IndexJob.class).list();
+                """ + OWNS_SCHEMA_LOCK + "ORDER BY id LIMIT 3").query(IndexJob.class).list();
     }
 
     boolean claim(String id, String token) {
@@ -80,14 +80,14 @@ class AiRepository {
                     lease_until=TIMESTAMPADD(SECOND,180,UTC_TIMESTAMP(6))
                 WHERE id=? AND attempts<3 AND ((state='PENDING' AND ready_at<=UTC_TIMESTAMP(6))
                     OR (state='RUNNING' AND lease_until<=UTC_TIMESTAMP(6)))
-                """).params(token,id).update() == 1;
+                """ + OWNS_SCHEMA_LOCK).params(token,id).update() == 1;
     }
 
     void exhaust(String id) {
         db.sql("""
                 UPDATE ai_index_jobs SET state='FAILED', error_code='AI_LEASE_EXPIRED', claim_token=NULL, lease_until=NULL
                 WHERE id=? AND state='RUNNING' AND attempts>=3 AND lease_until<=UTC_TIMESTAMP(6)
-                """).param(id).update();
+                """ + OWNS_SCHEMA_LOCK).param(id).update();
     }
 
     void done(String id, String token, String state, String error, int count, String version) {
@@ -95,7 +95,7 @@ class AiRepository {
                 UPDATE ai_index_jobs SET state=?, error_code=?, chunk_count=?, index_version=?, claim_token=NULL, lease_until=NULL,
                     ready_at=TIMESTAMPADD(SECOND,15 * attempts,UTC_TIMESTAMP(6))
                 WHERE id=? AND state='RUNNING' AND claim_token=?
-                """).params(state,error,count,version,id,token).update();
+                """ + OWNS_SCHEMA_LOCK).params(state,error,count,version,id,token).update();
     }
 
     void cancelDeleted(String id, boolean retry) {
@@ -104,7 +104,7 @@ class AiRepository {
                     ready_at=TIMESTAMPADD(SECOND,60,UTC_TIMESTAMP(6))
                 WHERE id=? AND EXISTS (SELECT 1 FROM user_files f WHERE f.id=ai_index_jobs.file_id
                     AND f.owner_id=ai_index_jobs.owner_id AND f.deleted_at IS NOT NULL)
-                """).params(retry,id).update();
+                """ + OWNS_SCHEMA_LOCK).params(retry,id).update();
     }
 
     void createConversation(String id, long owner, String scope, String title) {

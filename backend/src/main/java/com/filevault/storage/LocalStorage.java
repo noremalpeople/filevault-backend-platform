@@ -70,6 +70,8 @@ public class LocalStorage {
         return path;
     }
 
+    public Path root() { return root; }
+
     private void verifyDirectory(Path path) throws IOException {
         if (!path.startsWith(root) || !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)
                 || !path.toRealPath().startsWith(root.toRealPath())) {

@@ -137,3 +137,21 @@ Windows 上执行 Maven Wrapper `clean verify`，真实 MySQL 模式通过 44 �
 `scripts/start-filevault-ai.ps1 -SkipBuild -VerifyCheckpointWindows` 验证 SQLite 首写前同 ID 重送无工具运行、已提交后双进程崩溃复原两轮，以及恢复后未调用 `Agent.run`。 [故障边界、权限和原始结果](a22-checkpoint-windows.md)
 
 两个崩溃窗口复跑的原始结果一致。既有 `-VerifyInFlight` 继续通过。系统 Chrome 真实运行了文件管理与 AI 工作区两条流程，包含双向问答、原文引用和流回放。
+
+## 索引单实例部署回归
+
+使用与日常开发库分开的本机 MySQL 测试实例。`filevault_dev` 用于原有集成测试，另准备专用 `filevault_ai_it` 用于部署守卫测试。两库均给测试应用账号数据库内的 `SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES` 权限，连接账号与密码通过环境变量提供。`filevault_ai_it` 的部署绑定表在开始前应为空。用例只创建及清理测试账号下的合成元数据，文件目录由 JUnit 分配。
+
+```powershell
+# 本机隔离 MySQL 的端口、账号、密码通过 FILEVAULT_DB_PORT、FILEVAULT_DB_USER、FILEVAULT_DB_PASSWORD 提供
+$env:FILEVAULT_IT = 'true'
+Push-Location backend
+.\mvnw.cmd clean verify
+Pop-Location
+```
+
+`AiDeploymentMysqlTest` 覆盖锁持有者领取和幂等完成、第二实例竞争、真实第二个 Web 应用使用不同目录被拒绝、同一目录重启后仅按过期租约接管、失败退避、以及锁连接被 MySQL 终止后旧 Worker 无法恢复到其他实例占用的库。缺少独立测试库时全量用例会失败。 [测试源码](../backend/src/test/java/com/filevault/ai/AiDeploymentMysqlTest.java) · [启动方式](ai-single-instance.md)
+
+最终回归使用 Windows、Java 21 与隔离 MySQL 8.4。原 AI 构建先迁移到 V9，本轮 `clean verify` 后查到 10 个执行成功的版本化迁移。后端 50 项通过（含新增 6 项），DocPilot Ruff 及 pytest 71 项通过，Vue 9 项和生产构建通过，失败与跳过均为 0。两条系统 Chrome 流程通过。在相同 MySQL 库、不同私有目录条件下启动第二个真实 Java 进程，进程以 `FILEVAULT_AI_DB_IN_USE` 退出，首个进程继续正常索引与服务浏览器。
+
+在同一套隔离数据上串行运行 `-VerifyRestart`（`FILEVAULT_VERIFY_FAULTS=true`）、`-VerifyJournal`、`-VerifyInFlight` 和 `-VerifyCheckpointWindows`。实测真实 MCP 授权调用及跨用户拒绝、JDBC 中断恢复、四种文件索引、软删除后失效、流断线回放、Java/Python 重启和两个 SQLite 写入边界。SSE 恢复保留已完成轮次，未重复执行。 [恢复行为与范围](a22-checkpoint-windows.md)
